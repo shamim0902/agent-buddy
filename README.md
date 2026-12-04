@@ -32,6 +32,7 @@ No Claude Code settings are changed, and nothing leaves your Mac.
 ## Use
 - Drag the robot anywhere; its position is remembered.
 - Menu bar icon: shows the current activity, **Show / Hide Buddy** (⌘B), **Move Buddy to Corner**, **Avatar** (Cat / Robot), **Cat Color**, **Quit**.
+- **See every animation:** menu bar ▸ **▶ Play All Animations** (about 4 s per pose), or **Show Pose ▸** to pick one. **● Back to Live** returns to following Claude. You can also launch with `--demo`.
 - With several sessions open, the robot follows whichever one acted most recently; the bubble shows its project folder.
 
 ## Build

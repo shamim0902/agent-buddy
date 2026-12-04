@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What the agent is doing right now, as the avatar acts it out.
-enum Activity: String {
+enum Activity: String, CaseIterable {
     case sleeping, idle, listening, thinking
     case reading, researching, coding, running, building, testing
     case planning, delegating, asking, explaining, done, oops, working

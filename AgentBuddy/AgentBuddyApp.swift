@@ -29,6 +29,16 @@ struct MenuContent: View {
         Text("\(watcher.activity.title): \(watcher.detail)")
         if !watcher.project.isEmpty { Text("Project: \(watcher.project)") }
         Divider()
+        if watcher.isPreviewing {
+            Button("● Back to Live") { watcher.backToLive() }
+        }
+        Button("▶ Play All Animations") { delegate.showBuddy(); watcher.playDemo() }
+        Menu("Show Pose") {
+            ForEach(Activity.allCases, id: \.self) { a in
+                Button(a.title) { delegate.showBuddy(); watcher.showPose(a) }
+            }
+        }
+        Divider()
         Button("Show / Hide Buddy") { delegate.toggleBuddy() }
             .keyboardShortcut("b")
         Button("Move Buddy to Corner") { delegate.resetPosition() }
@@ -58,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         watcher.start()
+        if args.contains("--demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.watcher.playDemo() }
+        }
 
         let size = NSSize(width: BuddyView.size.width, height: BuddyView.size.height)
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
@@ -108,6 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func toggleBuddy() {
         guard let panel else { return }
         panel.isVisible ? panel.orderOut(nil) : panel.orderFrontRegardless()
+    }
+
+    func showBuddy() {
+        panel?.orderFrontRegardless()
     }
 
     func resetPosition() {

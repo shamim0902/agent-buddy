@@ -13,6 +13,9 @@ final class SessionWatcher: ObservableObject {
     /// Activity of a helper (sub-agent), shown as a small second avatar.
     @Published private(set) var helperActivity: Activity?
     @Published private(set) var helperDetail = ""
+    /// True while showing the demo or a chosen pose instead of live activity.
+    @Published private(set) var isPreviewing = false
+    private var demoTimer: Timer?
 
     private struct FileState {
         var offset: UInt64
@@ -150,6 +153,7 @@ final class SessionWatcher: ObservableObject {
 
     private func emit(_ activity: Activity, _ detail: String, cwd: String?, isSubagent: Bool) {
         DispatchQueue.main.async {
+            if self.isPreviewing { return } // demo / pose preview has the stage
             if isSubagent {
                 if activity != self.helperActivity {
                     log.notice("helper=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
@@ -171,7 +175,54 @@ final class SessionWatcher: ObservableObject {
 
     // MARK: - Timeouts (main thread)
 
+    // MARK: - Demo & pose preview (main thread)
+
+    /// Shows one pose until `backToLive()` is called.
+    func showPose(_ a: Activity) {
+        demoTimer?.invalidate()
+        demoTimer = nil
+        present(a, detail: "Pose preview · menu bar ▸ Back to Live")
+    }
+
+    /// Plays every activity in turn, about 4 seconds each, then returns to live.
+    func playDemo() {
+        demoTimer?.invalidate()
+        let order: [Activity] = [.sleeping, .listening, .thinking, .planning, .reading, .researching,
+                                 .coding, .running, .building, .testing, .oops, .delegating,
+                                 .asking, .explaining, .done, .idle, .working]
+        var index = 0
+        let step = { [weak self] in
+            guard let self else { return }
+            guard index < order.count else { self.backToLive(); return }
+            let a = order[index]
+            self.present(a, detail: "Demo \(index + 1) of \(order.count)")
+            index += 1
+        }
+        step()
+        demoTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in step() }
+    }
+
+    func backToLive() {
+        demoTimer?.invalidate()
+        demoTimer = nil
+        isPreviewing = false
+        helperActivity = nil
+        set(.idle, "Back to watching Claude")
+    }
+
+    private func present(_ a: Activity, detail: String) {
+        isPreviewing = true
+        activity = a
+        self.detail = detail
+        project = "Demo"
+        // show the helper kitten while "Calling a helper"
+        helperActivity = a == .delegating ? .coding : nil
+        helperLastSeen = a == .delegating ? .distantFuture : .distantPast
+        activitySince = Date()
+    }
+
     private func applyTimeouts() {
+        if isPreviewing { return }
         let idleFor = Date().timeIntervalSince(activitySince)
         switch activity {
         case .done where idleFor > 8:
