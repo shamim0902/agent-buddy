@@ -141,4 +141,89 @@ enum ToolMapper {
             return (.working, short(rawName.components(separatedBy: "__").last ?? rawName))
         }
     }
+
+    // MARK: - Codex
+
+    private static func short(_ s: String, _ n: Int = 46) -> String {
+        let one = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        return one.count > n ? String(one.prefix(n - 1)) + "…" : one
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern),
+              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: text) else { return nil }
+        return String(text[r])
+    }
+
+    /// Classifies a shell command: reading, researching, building or running.
+    static func classify(command raw: String) -> (Activity, String) {
+        let cmd = raw.replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\n", with: " ")
+        // skip a leading `cd somewhere &&`
+        let parts = cmd.components(separatedBy: "&&").map { $0.trimmingCharacters(in: .whitespaces) }
+        let main = parts.first { !$0.hasPrefix("cd ") && !$0.isEmpty } ?? cmd
+        let first = main.split(separator: " ").first.map(String.init) ?? ""
+        let lower = main.lowercased()
+
+        // read-only commands first, judged by the command word (not by words inside paths)
+        if ["rg", "grep", "ag"].contains(first) {
+            let pattern = firstMatch("(?:rg|grep|ag)\\s+(?:-\\S+\\s+)*['\"]?([^'\"\\s]+)", in: main)
+            return (.reading, pattern.map { "Searching for “\(short($0, 28))”" } ?? short(main))
+        }
+        if ["cat", "sed", "nl", "head", "tail", "less", "wc", "jq", "awk", "bat"].contains(first) {
+            let file = main.split(separator: " ").last { $0.contains(".") || $0.contains("/") }
+            return (.reading, file.map { URL(fileURLWithPath: $0.trimmingCharacters(in: CharacterSet(charactersIn: "'\"`"))).lastPathComponent }.map { "Reading \($0)" } ?? short(main))
+        }
+        let buildWords = ["xcodebuild", "swift build", "swift test", "npm run", "npm test", "pnpm ", "yarn ",
+                          "pytest", "phpunit", "artisan test", "composer test", "cargo build", "cargo test",
+                          "go test", "go build", "gradle"]
+        if first == "make" || buildWords.contains(where: { lower.contains($0) }) { return (.building, short(main)) }
+        if ["curl", "wget", "http"].contains(first) { return (.researching, short(main)) }
+        if ["ls", "find", "tree", "pwd", "fd"].contains(first) { return (.reading, "Looking around: \(short(main, 34))") }
+        if first == "git" {
+            if lower.contains("commit") || lower.contains("push") { return (.running, short(main)) }
+            return (.reading, short(main))
+        }
+        return (.running, short(main))
+    }
+
+    /// Codex runs tools by writing a little code, e.g. `tools.exec_command({cmd:"rg foo"})`.
+    static func mapCodexCode(_ input: String) -> (Activity, String) {
+        if input.contains("apply_patch") {
+            let file = firstMatch("\\*\\*\\* (?:Update|Add) File: ([^\\n\\\\]+)", in: input)
+            return (.coding, file.map { URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespaces)).lastPathComponent } ?? "Editing files")
+        }
+        if input.contains("web__run") || input.contains("web.run") || input.contains("web_search") {
+            let q = firstMatch("q\"?\\s*:\\s*\"([^\"]+)\"", in: input)
+            return (.researching, q.map { "“\(short($0, 40))”" } ?? "Searching the web")
+        }
+        if input.contains("view_image") { return (.testing, "Looking at an image") }
+        if input.contains("exec_command") {
+            let cmd = firstMatch("cmd\"?\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"", in: input) ?? ""
+            return cmd.isEmpty ? (.running, "Running a command") : classify(command: cmd)
+        }
+        if input.contains("write_stdin") { return (.running, "Answering a running command") }
+        if input.contains("mcp__") { return (.working, short(firstMatch("(mcp__[A-Za-z0-9_]+)", in: input) ?? "Using a tool")) }
+        return (.running, "Running code")
+    }
+
+    static func mapCodexFunction(_ name: String, arguments: String) -> (Activity, String) {
+        switch name {
+        case "spawn_agent": return (.delegating, "Sending work to a helper")
+        case "request_user_input", "request_user_input_async": return (.asking, "Waiting for your answer")
+        case "send_message": return (.explaining, "Messaging a helper")
+        case "wait", "sleep", "list_agents": return (.thinking, "Waiting for helpers")
+        case "apply_patch": return mapCodexCode("apply_patch " + arguments)
+        case "js": return mapCodexCode(arguments)
+        case "shell", "exec_command", "container.exec":
+            if let data = arguments.data(using: .utf8),
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                if let cmd = obj["cmd"] as? String { return classify(command: cmd) }
+                if let parts = obj["command"] as? [String] { return classify(command: parts.last ?? parts.joined(separator: " ")) }
+            }
+            return (.running, "Running a command")
+        default:
+            return (.working, short(name.replacingOccurrences(of: "_", with: " ")))
+        }
+    }
 }
