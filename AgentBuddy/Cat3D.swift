@@ -429,15 +429,11 @@ final class Cat3DController: NSObject, SCNSceneRendererDelegate {
     private func buildAccessories() {
         // round glasses
         let frame = pbr(NSColor(red: 0.18, green: 0.12, blue: 0.1, alpha: 1), rough: 0.3, metal: 0.3)
-        let lens = pbr(NSColor(white: 1, alpha: 1), rough: 0.05)
-        lens.transparency = 0.18
+        // frames only (no lenses), so the eyes stay fully visible
         for x: Float in [-0.17, 0.17] {
             let ring = SCNNode(SCNTorus(ringRadius: 0.105, pipeRadius: 0.014), frame, v(x, 0.035, 0.47))
             ring.eulerAngles.x = .pi / 2
             glasses.addChildNode(ring)
-            let glass = SCNNode(SCNCylinder(radius: 0.1, height: 0.004), lens, v(x, 0.035, 0.47))
-            glass.eulerAngles.x = .pi / 2
-            glasses.addChildNode(glass)
         }
         let bridge = SCNNode(SCNCylinder(radius: 0.012, height: 0.13), frame, v(0, 0.06, 0.48))
         bridge.eulerAngles.z = .pi / 2
