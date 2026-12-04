@@ -4,7 +4,7 @@ import AVFoundation
 /// (no audio files), then cached.
 final class SoundEngine {
     enum Cue: CaseIterable {
-        case mew, ding, chime, bonk, whoosh, pop, clicks, hammer, pencil, boop, purr, sip, lullaby, pipPip, bloop, page
+        case mew, ding, chime, bonk, whoosh, pop, clicks, hammer, pencil, boop, lullaby, pipPip, bloop, page
     }
 
     enum Mode: String, CaseIterable, Identifiable {
@@ -204,25 +204,6 @@ final class SoundEngine {
                 return 0.55 * lp * sin(.pi * t / 0.5)
             }
 
-        case .sip: // little slurp
-            var lp = 0.0
-            return render(0.35) { t in
-                let cutoff = 0.05 + 0.2 * (t / 0.35)
-                lp += cutoff * (self.noise() - lp)
-                let wobble = 0.6 + 0.4 * sin(2 * .pi * 18 * t)
-                return 0.45 * lp * wobble * sin(.pi * t / 0.35)
-            }
-
-        case .purr: // low rumble with a ~24 Hz flutter
-            var lp = 0.0
-            return render(1.6) { t in
-                lp += 0.03 * (self.noise() - lp)
-                let flutter = pow(0.5 + 0.5 * sin(2 * .pi * 24 * t), 2)
-                let fade = min(1, t / 0.3) * min(1, (1.6 - t) / 0.4)
-                let tone = 0.15 * sin(2 * .pi * 48 * t)
-                return 2.4 * (lp + tone * 0.2) * flutter * fade
-            }
-
         case .mew: // synthetic kitten "mew": rising-then-falling pitch, vowel moving ee -> ow
             var phase = 0.0
             let dur = 0.5
@@ -263,7 +244,7 @@ extension SoundEngine {
         case .explaining: play(.pop)
         case .done: play(.chime); play(.mew, after: 0.55)
         case .oops: play(.bonk)
-        case .idle: play(.purr)
+        case .idle: break // coffee break is quiet
         case .sleeping: play(.lullaby)
         }
     }
@@ -271,7 +252,7 @@ extension SoundEngine {
     /// Activities that make a sound in "Key Moments" mode.
     static func isKeyMoment(_ a: Activity) -> Bool {
         switch a {
-        case .listening, .asking, .done, .oops, .idle, .sleeping, .delegating: true
+        case .listening, .asking, .done, .oops, .sleeping, .delegating: true
         default: false
         }
     }

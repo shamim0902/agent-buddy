@@ -34,7 +34,7 @@ No Claude Code settings are changed, and nothing leaves your Mac.
 - Menu bar icon: shows the current activity, **Show / Hide Buddy** (⌘B), **Move Buddy to Corner**, **Avatar** (Cat / Robot), **Cat Color**, **Quit**.
 - **See every animation:** menu bar ▸ **▶ Play All Animations** (about 4 s per pose), or **Show Pose ▸** to pick one. **● Back to Live** returns to following Claude. You can also launch with `--demo`.
 - **Sounds** (all synthesized in the app, no audio files): a ding and a little *mew* for a new task, a chime when done, a cartoon *bwomp* on errors,
-  *boop-boop?* when it needs you, a purr and slurps on its coffee break, a lullaby when it falls asleep, plus keyboard clicks, hammer taps,
+  *boop-boop?* when it needs you, a lullaby when it falls asleep (the coffee break is quiet), plus keyboard clicks, hammer taps,
   pencil scratches and a paper-plane whoosh. Menu ▸ **Sounds**: Off / Key Moments (default) / Every Action, and ▸ **Volume**.
 - With several sessions open, the robot follows whichever one acted most recently; the bubble shows its project folder.
 

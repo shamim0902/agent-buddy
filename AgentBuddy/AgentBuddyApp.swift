@@ -73,7 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var bag = Set<AnyCancellable>()
     private var lastSoundAt = Date.distantPast
     private var lastSoundFor: [Activity: Date] = [:]
-    private var lastSipPhase = 0.0
 
     private var soundMode: SoundEngine.Mode {
         SoundEngine.Mode(rawValue: UserDefaults.standard.string(forKey: "soundMode") ?? "") ?? .keyMoments
@@ -116,16 +115,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.sounds.play(.pipPip)
             }
             .store(in: &bag)
-        // a slurp each time the cat lifts its mug (same 6-second cycle as the animation)
-        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let phase = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6) / 6
-            defer { self.lastSipPhase = phase }
-            guard self.watcher.activity == .idle, self.soundMode != .off,
-                  (UserDefaults.standard.string(forKey: "avatar") ?? "cat") == "cat",
-                  self.lastSipPhase < 0.14, phase >= 0.14 else { return }
-            self.sounds.play(.sip)
-        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
