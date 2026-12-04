@@ -76,6 +76,9 @@ final class SessionWatcher: ObservableObject {
     private let queue = DispatchQueue(label: "agentbuddy.watcher", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var files: [URL: FileState] = [:]
+    /// Files changed recently: the only ones polled for new lines.
+    private var hot = Set<URL>()
+    private let hotWindow: TimeInterval = 10 * 60
     private var lastScan = Date.distantPast
     private let startedAt = Date()
 
@@ -90,28 +93,34 @@ final class SessionWatcher: ObservableObject {
     // MARK: - Polling (background queue)
 
     private func tick() {
-        if Date().timeIntervalSince(lastScan) > 2 {
+        if Date().timeIntervalSince(lastScan) > 3 {
             scanClaude()
             scanCodex()
             lastScan = Date()
         }
-        for url in Array(files.keys) { readNew(url) }
+        for url in hot { readNew(url) }
         DispatchQueue.main.async { self.applyTimeouts() }
     }
 
     private func scanClaude() {
         let fm = FileManager.default
-        guard let projects = try? fm.contentsOfDirectory(at: claudeRoot, includingPropertiesForKeys: nil) else { return }
+        let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey]
+        let recent = Date().addingTimeInterval(-hotWindow)
+        guard let projects = try? fm.contentsOfDirectory(at: claudeRoot, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
         for project in projects {
-            guard let items = try? fm.contentsOfDirectory(at: project, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
+            // a project folder whose contents haven't changed recently can be skipped
+            let projectDate = (try? project.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantFuture
+            guard let items = try? fm.contentsOfDirectory(at: project, includingPropertiesForKeys: keys) else { continue }
             for item in items {
+                let values = try? item.resourceValues(forKeys: Set(keys))
                 if item.pathExtension == "jsonl" {
-                    track(item, agent: .claude, isSubagent: false)
-                } else if (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                    track(item, agent: .claude, isSubagent: false, modified: values?.contentModificationDate)
+                } else if values?.isDirectory == true, (values?.contentModificationDate ?? .distantFuture) > recent || projectDate > recent {
                     let sub = item.appendingPathComponent("subagents", isDirectory: true)
-                    for f in (try? fm.contentsOfDirectory(at: sub, includingPropertiesForKeys: nil)) ?? []
+                    for f in (try? fm.contentsOfDirectory(at: sub, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
                     where f.pathExtension == "jsonl" {
-                        track(f, agent: .claude, isSubagent: true)
+                        let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                        track(f, agent: .claude, isSubagent: true, modified: m)
                     }
                 }
             }
@@ -125,16 +134,19 @@ final class SessionWatcher: ObservableObject {
             guard let day = cal.date(byAdding: .day, value: -daysAgo, to: Date()) else { continue }
             let c = cal.dateComponents([.year, .month, .day], from: day)
             let dir = codexRoot.appendingPathComponent(String(format: "%04d/%02d/%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0))
-            for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
             where f.pathExtension == "jsonl" {
-                track(f, agent: .codex, isSubagent: false)
+                let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                track(f, agent: .codex, isSubagent: false, modified: m)
             }
         }
     }
 
     /// Files that existed before the app started are followed from their current end;
     /// files created later are read from the start.
-    private func track(_ url: URL, agent: AgentKind, isSubagent: Bool) {
+    private func track(_ url: URL, agent: AgentKind, isSubagent: Bool, modified: Date?) {
+        // only recently changed files are polled; others just keep their place
+        if (modified ?? .distantPast) > Date().addingTimeInterval(-hotWindow) { hot.insert(url) } else { hot.remove(url) }
         guard files[url] == nil else { return }
         let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
         let created = values?.creationDate ?? .distantPast
@@ -158,11 +170,10 @@ final class SessionWatcher: ObservableObject {
     }
 
     private func readNew(_ url: URL) {
-        // Ask the file system each time: URL resource values are cached and would go stale.
-        guard var state = files[url],
-              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.uint64Value
-        else { return }
+        // A plain stat() each time: cheap, and never stale (URL resource values are cached).
+        var st = stat()
+        guard var state = files[url], stat(url.path, &st) == 0 else { return }
+        let size = UInt64(st.st_size)
         if size < state.offset { state.offset = size; state.partial = Data() } // file was replaced
         guard size > state.offset, let handle = try? FileHandle(forReadingFrom: url) else { return }
         defer { try? handle.close() }
