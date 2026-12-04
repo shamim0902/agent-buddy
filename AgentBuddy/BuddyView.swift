@@ -27,41 +27,67 @@ struct BuddyView: View {
     @AppStorage("avatar") private var avatar = AvatarKind.cat.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
 
-    static let size = CGSize(width: 340, height: 310)
+    static let size = CGSize(width: 500, height: 310)
 
     private var kind: AvatarKind { AvatarKind(rawValue: avatar) ?? .cat }
     private var fur: CatColor { CatColor(rawValue: catColor) ?? .orange }
-    /// The helper kitten gets a different coat so it is easy to tell apart.
-    private var helperFur: CatColor { fur == .gray ? .cream : .gray }
+
+    /// Claude wears the chosen coat; Codex is black (gray if Claude is black).
+    private func fur(for agent: AgentKind) -> CatColor {
+        switch agent {
+        case .claude: fur
+        case .codex: fur == .black ? .gray : .black
+        }
+    }
+    /// The helper kitten gets a coat different from its agent's.
+    private func helperFur(for agent: AgentKind) -> CatColor {
+        fur(for: agent) == .gray ? .cream : .gray
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            VStack(alignment: .leading, spacing: 4) {
-                SpeechBubble(activity: watcher.activity, detail: watcher.detail, project: watcher.project)
-                    .frame(width: 240)
-                HStack(alignment: .bottom, spacing: 2) {
-                    AvatarView(kind: kind, activity: watcher.activity, t: t, fur: fur)
-                        .frame(width: 240, height: 190)
-                    if let helper = watcher.helperActivity {
-                        VStack(spacing: 3) {
-                            Text("Helper: \(helper.title)")
-                                .font(.system(size: 9, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(helper.color.opacity(0.9)))
-                            AvatarView(kind: kind, activity: helper, t: t + 1.7, fur: helperFur)
-                                .frame(width: 96, height: 76)
-                        }
-                        .frame(width: 96)
-                        .transition(.scale(scale: 0.3, anchor: .bottomLeading).combined(with: .opacity))
-                    }
+            let shown = watcher.visibleAgents
+            let scale: CGFloat = shown.count > 1 ? 0.78 : 1
+            HStack(alignment: .bottom, spacing: 8) {
+                ForEach(shown) { agent in
+                    column(agent, state: watcher.agents[agent] ?? AgentState(), t: t, scale: scale,
+                           showName: shown.count > 1 || agent != .claude || watcher.agents[.codex] != nil)
                 }
             }
-            .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomLeading)
-            .animation(.spring(duration: 0.35), value: watcher.helperActivity)
+            .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomTrailing)
+            .animation(.spring(duration: 0.35), value: shown)
+            .animation(.spring(duration: 0.35), value: watcher.agents.mapValues { $0.helperActivity })
         }
+    }
+
+    private func column(_ agent: AgentKind, state s: AgentState, t: Double, scale: CGFloat, showName: Bool) -> some View {
+        let w = 240 * scale, h = 190 * scale
+        let offset = agent == .codex ? 2.3 : 0 // so the two cats don't move in sync
+        return VStack(alignment: .leading, spacing: 4) {
+            SpeechBubble(activity: s.activity, detail: s.detail, project: s.project,
+                         agentName: showName ? agent.name : nil)
+                .frame(width: w)
+            HStack(alignment: .bottom, spacing: 2) {
+                AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: fur(for: agent))
+                    .frame(width: w, height: h)
+                if let helper = s.helperActivity {
+                    VStack(spacing: 3) {
+                        Text("Helper: \(helper.title)")
+                            .font(.system(size: 9, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(helper.color.opacity(0.9)))
+                        AvatarView(kind: kind, activity: helper, t: t + offset + 1.7, fur: helperFur(for: agent))
+                            .frame(width: 96 * scale, height: 76 * scale)
+                    }
+                    .frame(width: 96 * scale)
+                    .transition(.scale(scale: 0.3, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+        }
+        .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 }
 
@@ -71,22 +97,36 @@ struct SpeechBubble: View {
     let activity: Activity
     let detail: String
     let project: String
+    var agentName: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
                 Image(systemName: activity.symbol).foregroundStyle(activity.color)
                 Text(activity.title).font(.system(size: 13, weight: .bold, design: .rounded))
+                    .lineLimit(1)
             }
             Text(detail)
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .lineLimit(2)
                 .foregroundStyle(.white.opacity(0.85))
-            if !project.isEmpty {
-                Label(project, systemImage: "folder.fill")
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .lineLimit(1)
+            if !project.isEmpty || agentName != nil {
+                HStack(spacing: 4) {
+                    if !project.isEmpty {
+                        Label(project, systemImage: "folder.fill")
+                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 2)
+                    if let agentName {
+                        Text(agentName)
+                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.black.opacity(0.8))
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(Capsule().fill(.white.opacity(0.85)))
+                    }
+                }
             }
         }
         .foregroundStyle(.white)

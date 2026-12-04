@@ -100,14 +100,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startSounds() {
         applyVolume()
-        watcher.$activity
+        // a sound whenever any agent starts a new activity
+        watcher.$agents
+            .map { $0.mapValues(\.activity) }
             .removeDuplicates()
+            .scan(([AgentKind: Activity](), [AgentKind: Activity]())) { ($0.1, $1) }
             .dropFirst()
-            .sink { [weak self] a in self?.soundFor(a) }
+            .sink { [weak self] old, new in
+                for (agent, a) in new where old[agent] != a { self?.soundFor(a) }
+            }
             .store(in: &bag)
         // "pip-pip" when the helper kitten shows up
-        watcher.$helperActivity
-            .map { $0 != nil }
+        watcher.$agents
+            .map { $0.values.contains { $0.helperActivity != nil } }
             .removeDuplicates()
             .filter { $0 }
             .sink { [weak self] _ in
@@ -152,7 +157,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.frame = NSRect(origin: .zero, size: size)
         panel.contentView = host
 
-        if !panel.setFrameUsingName("AgentBuddyPanel") { place(panel) }
+        if panel.setFrameUsingName("AgentBuddyPanel") {
+            // keep the saved bottom-right corner if the window size changed between versions
+            let old = panel.frame
+            panel.setFrame(NSRect(x: old.maxX - size.width, y: old.minY, width: size.width, height: size.height), display: false)
+        } else {
+            place(panel)
+        }
         panel.setFrameAutosaveName("AgentBuddyPanel")
         panel.orderFrontRegardless()
         self.panel = panel
@@ -163,6 +174,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let all: [Activity] = [.sleeping, .idle, .listening, .thinking, .reading, .researching, .coding,
                                .running, .building, .testing, .planning, .delegating, .asking,
                                .explaining, .done, .oops, .working]
+        // the Claude + Codex side-by-side layout
+        let duo = HStack(alignment: .bottom, spacing: 8) {
+            ForEach([(AgentKind.claude, Activity.coding, CatColor.orange), (.codex, .reading, .black)], id: \.0) { agent, act, coat in
+                VStack(alignment: .leading, spacing: 4) {
+                    SpeechBubble(activity: act, detail: agent == .claude ? "CatView.swift" : "Reading SKILL.md",
+                                 project: "AgentBuddy", agentName: agent.name).frame(width: 187)
+                    AvatarView(kind: .cat, activity: act, t: 1000.3 + (agent == .codex ? 2.3 : 0), fur: coat)
+                        .frame(width: 187, height: 148)
+                }
+            }
+        }
+        .frame(width: 500, height: 310, alignment: .bottomTrailing)
+        .background(Color(white: 0.85))
+        let dr = ImageRenderer(content: duo)
+        dr.scale = 2
+        if let img = dr.nsImage, let tiff = img.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: folder.appendingPathComponent("duo.png"))
+        }
         let kind = AvatarKind(rawValue: UserDefaults.standard.string(forKey: "avatar") ?? "") ?? .cat
         let fur = CatColor(rawValue: UserDefaults.standard.string(forKey: "catColor") ?? "") ?? .orange
         let time = Double(ProcessInfo.processInfo.environment["PREVIEW_T"] ?? "") ?? 1000.3
