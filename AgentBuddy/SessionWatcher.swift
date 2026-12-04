@@ -4,36 +4,80 @@ import os
 
 private let log = Logger(subsystem: "com.hshamim.agentbuddy", category: "watcher")
 
-/// Watches Claude Code's session logs (~/.claude/projects/**.jsonl) and publishes
-/// what the agent is doing. Read-only: it never changes any Claude Code setting.
+/// The coding agents Agent Buddy can follow.
+enum AgentKind: String, CaseIterable, Identifiable {
+    case claude, codex
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        }
+    }
+}
+
+/// What one agent is doing right now.
+struct AgentState: Equatable {
+    var activity: Activity = .sleeping
+    var detail = "Waiting for a task…"
+    var project = ""
+    var since = Date()                  // when `activity` started
+    var lastEvent = Date.distantPast    // last real event from the logs
+    var helperActivity: Activity?       // a sub-agent's activity, shown as a helper kitten
+    var helperDetail = ""
+    var helperLastSeen = Date.distantPast
+}
+
+/// Follows the session logs of Claude Code (~/.claude/projects/**.jsonl) and
+/// Codex (~/.codex/sessions/YYYY/MM/DD/*.jsonl) and publishes what each agent is doing.
+/// Read-only: it never changes any setting of either tool.
 final class SessionWatcher: ObservableObject {
-    @Published private(set) var activity: Activity = .sleeping
-    @Published private(set) var detail = "Waiting for Claude…"
-    @Published private(set) var project = ""
-    /// Activity of a helper (sub-agent), shown as a small second avatar.
-    @Published private(set) var helperActivity: Activity?
-    @Published private(set) var helperDetail = ""
+    @Published private(set) var agents: [AgentKind: AgentState] = [.claude: AgentState()]
     /// True while showing the demo or a chosen pose instead of live activity.
     @Published private(set) var isPreviewing = false
     private var demoTimer: Timer?
 
+    /// The agent that acted most recently (used for the menu bar).
+    var lead: AgentKind {
+        agents.max { $0.value.lastEvent < $1.value.lastEvent }?.key ?? .claude
+    }
+    var activity: Activity { agents[lead]?.activity ?? .sleeping }
+    var detail: String { agents[lead]?.detail ?? "" }
+    var project: String { agents[lead]?.project ?? "" }
+
+    /// Agents to draw: those active in the last 20 minutes (Claude if none).
+    var visibleAgents: [AgentKind] {
+        if isPreviewing { return [.claude] }
+        let recent = AgentKind.allCases.filter {
+            guard let s = agents[$0] else { return false }
+            return Date().timeIntervalSince(s.lastEvent) < 20 * 60
+        }
+        return recent.isEmpty ? [lead] : recent
+    }
+
     private struct FileState {
         var offset: UInt64
         var partial = Data()
+        let agent: AgentKind
         let isSubagent: Bool
+        var project: String?
     }
 
-    private let root = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".claude/projects", isDirectory: true)
+    private let home = FileManager.default.homeDirectoryForCurrentUser
+    // AGENTBUDDY_CLAUDE_ROOT / AGENTBUDDY_CODEX_ROOT let tests point the watcher at other folders.
+    private var claudeRoot: URL {
+        ProcessInfo.processInfo.environment["AGENTBUDDY_CLAUDE_ROOT"].map { URL(fileURLWithPath: $0) }
+            ?? home.appendingPathComponent(".claude/projects", isDirectory: true)
+    }
+    private var codexRoot: URL {
+        ProcessInfo.processInfo.environment["AGENTBUDDY_CODEX_ROOT"].map { URL(fileURLWithPath: $0) }
+            ?? home.appendingPathComponent(".codex/sessions", isDirectory: true)
+    }
     private let queue = DispatchQueue(label: "agentbuddy.watcher", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var files: [URL: FileState] = [:]
     private var lastScan = Date.distantPast
     private let startedAt = Date()
-
-    // main-thread bookkeeping for timeouts
-    private var activitySince = Date()
-    private var helperLastSeen = Date.distantPast
 
     func start() {
         let t = DispatchSource.makeTimerSource(queue: queue)
@@ -47,41 +91,70 @@ final class SessionWatcher: ObservableObject {
 
     private func tick() {
         if Date().timeIntervalSince(lastScan) > 2 {
-            scan()
+            scanClaude()
+            scanCodex()
             lastScan = Date()
         }
         for url in Array(files.keys) { readNew(url) }
         DispatchQueue.main.async { self.applyTimeouts() }
     }
 
-    /// Finds session files. Files that existed before the app started are followed from
-    /// their current end; files created later are read from the start.
-    private func scan() {
+    private func scanClaude() {
         let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isDirectoryKey, .creationDateKey]
-        guard let projects = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        guard let projects = try? fm.contentsOfDirectory(at: claudeRoot, includingPropertiesForKeys: nil) else { return }
         for project in projects {
-            guard let items = try? fm.contentsOfDirectory(at: project, includingPropertiesForKeys: keys) else { continue }
+            guard let items = try? fm.contentsOfDirectory(at: project, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
             for item in items {
                 if item.pathExtension == "jsonl" {
-                    track(item, isSubagent: false)
+                    track(item, agent: .claude, isSubagent: false)
                 } else if (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
                     let sub = item.appendingPathComponent("subagents", isDirectory: true)
-                    for f in (try? fm.contentsOfDirectory(at: sub, includingPropertiesForKeys: keys)) ?? []
+                    for f in (try? fm.contentsOfDirectory(at: sub, includingPropertiesForKeys: nil)) ?? []
                     where f.pathExtension == "jsonl" {
-                        track(f, isSubagent: true)
+                        track(f, agent: .claude, isSubagent: true)
                     }
                 }
             }
         }
     }
 
-    private func track(_ url: URL, isSubagent: Bool) {
+    /// Codex keeps one folder per day; only today's and yesterday's need watching.
+    private func scanCodex() {
+        let cal = Calendar.current
+        for daysAgo in 0...1 {
+            guard let day = cal.date(byAdding: .day, value: -daysAgo, to: Date()) else { continue }
+            let c = cal.dateComponents([.year, .month, .day], from: day)
+            let dir = codexRoot.appendingPathComponent(String(format: "%04d/%02d/%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0))
+            for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            where f.pathExtension == "jsonl" {
+                track(f, agent: .codex, isSubagent: false)
+            }
+        }
+    }
+
+    /// Files that existed before the app started are followed from their current end;
+    /// files created later are read from the start.
+    private func track(_ url: URL, agent: AgentKind, isSubagent: Bool) {
         guard files[url] == nil else { return }
         let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
         let created = values?.creationDate ?? .distantPast
         let size = UInt64(values?.fileSize ?? 0)
-        files[url] = FileState(offset: created > startedAt ? 0 : size, isSubagent: isSubagent)
+        var state = FileState(offset: created > startedAt ? 0 : size, agent: agent, isSubagent: isSubagent)
+        if agent == .codex { state.project = codexProject(in: url) }
+        files[url] = state
+    }
+
+    /// The working folder is in Codex's first log line (session_meta).
+    private func codexProject(in url: URL) -> String? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        let head = (try? h.read(upToCount: 256 * 1024)) ?? Data()
+        guard let nl = head.firstIndex(of: 0x0A),
+              let obj = (try? JSONSerialization.jsonObject(with: head[..<nl])) as? [String: Any],
+              let payload = obj["payload"] as? [String: Any],
+              let cwd = payload["cwd"] as? String
+        else { return nil }
+        return URL(fileURLWithPath: cwd).lastPathComponent
     }
 
     private func readNew(_ url: URL) {
@@ -106,18 +179,24 @@ final class SessionWatcher: ObservableObject {
         state.partial = Data(buffer)
         files[url] = state
 
-        for line in lines where !line.isEmpty { parse(Data(line), isSubagent: state.isSubagent) }
+        for line in lines where !line.isEmpty {
+            switch state.agent {
+            case .claude: parseClaude(Data(line), isSubagent: state.isSubagent)
+            case .codex: parseCodex(Data(line), url: url)
+            }
+        }
     }
 
-    // MARK: - Log line -> activity
+    // MARK: - Claude Code log line -> activity
 
-    private func parse(_ line: Data, isSubagent: Bool) {
+    private func parseClaude(_ line: Data, isSubagent: Bool) {
         guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let type = obj["type"] as? String,
               type == "assistant" || type == "user"
         else { return }
-        let cwd = obj["cwd"] as? String
+        let cwd = (obj["cwd"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent }
         let message = obj["message"] as? [String: Any] ?? [:]
+        let emit = { (a: Activity, d: String) in self.emit(.claude, a, d, project: cwd, isSubagent: isSubagent) }
 
         if type == "assistant" {
             let stop = message["stop_reason"] as? String
@@ -126,54 +205,85 @@ final class SessionWatcher: ObservableObject {
                 case "tool_use":
                     let (a, d) = ToolMapper.map(tool: block["name"] as? String ?? "tool",
                                                 input: block["input"] as? [String: Any] ?? [:])
-                    emit(a, d, cwd: cwd, isSubagent: isSubagent)
+                    emit(a, d)
                 case "thinking":
-                    emit(.thinking, "Working out the next step", cwd: cwd, isSubagent: isSubagent)
+                    emit(.thinking, "Working out the next step")
                 case "text":
-                    if stop == "end_turn" {
-                        emit(.done, "Finished — your turn", cwd: cwd, isSubagent: isSubagent)
-                    } else {
-                        emit(.explaining, "Writing to you", cwd: cwd, isSubagent: isSubagent)
-                    }
+                    emit(stop == "end_turn" ? .done : .explaining, stop == "end_turn" ? "Finished — your turn" : "Writing to you")
                 default: break
                 }
             }
         } else { // user
             if message["content"] is String {
-                emit(.listening, "Reading your message", cwd: cwd, isSubagent: isSubagent)
+                emit(.listening, "Reading your message")
             } else if let blocks = message["content"] as? [[String: Any]] {
                 if blocks.contains(where: { $0["type"] as? String == "tool_result" && ($0["is_error"] as? Bool) == true }) {
-                    emit(.oops, "That didn't work — trying again", cwd: cwd, isSubagent: isSubagent)
+                    emit(.oops, "That didn't work — trying again")
                 } else if blocks.contains(where: { $0["type"] as? String == "text" }) {
-                    emit(.listening, "Reading your message", cwd: cwd, isSubagent: isSubagent)
+                    emit(.listening, "Reading your message")
                 }
             }
         }
     }
 
-    private func emit(_ activity: Activity, _ detail: String, cwd: String?, isSubagent: Bool) {
+    // MARK: - Codex log line -> activity
+
+    private func parseCodex(_ line: Data, url: URL) {
+        guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let payload = obj["payload"] as? [String: Any],
+              let ptype = payload["type"] as? String
+        else { return }
+        let project = files[url]?.project
+        let emit = { (a: Activity, d: String) in self.emit(.codex, a, d, project: project, isSubagent: false) }
+
+        switch (obj["type"] as? String, ptype) {
+        case ("event_msg", "task_started"):
+            emit(.listening, "Got a new task")
+        case ("event_msg", "task_complete"):
+            emit(.done, "Finished — your turn")
+        case ("response_item", "reasoning"):
+            emit(.thinking, "Working out the next step")
+        case ("response_item", "message") where payload["role"] as? String == "assistant":
+            emit(.explaining, "Writing to you")
+        case ("response_item", "custom_tool_call"):
+            let (a, d) = ToolMapper.mapCodexCode(payload["input"] as? String ?? "")
+            emit(a, d)
+        case ("response_item", "function_call"):
+            let (a, d) = ToolMapper.mapCodexFunction(payload["name"] as? String ?? "",
+                                                     arguments: payload["arguments"] as? String ?? "")
+            emit(a, d)
+        default:
+            break
+        }
+    }
+
+    // MARK: - Publishing (main thread)
+
+    private func emit(_ agent: AgentKind, _ activity: Activity, _ detail: String, project: String?, isSubagent: Bool) {
         DispatchQueue.main.async {
             if self.isPreviewing { return } // demo / pose preview has the stage
+            var s = self.agents[agent] ?? AgentState()
+            let now = Date()
             if isSubagent {
-                if activity != self.helperActivity {
-                    log.notice("helper=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
+                if activity != s.helperActivity {
+                    log.notice("\(agent.rawValue, privacy: .public) helper=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
                 }
-                self.helperActivity = activity == .done ? .done : activity
-                self.helperDetail = detail
-                self.helperLastSeen = Date()
-                return
+                s.helperActivity = activity
+                s.helperDetail = detail
+                s.helperLastSeen = now
+            } else {
+                if activity != s.activity || detail != s.detail {
+                    log.notice("\(agent.rawValue, privacy: .public) activity=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
+                }
+                if activity != s.activity { s.since = now }
+                s.activity = activity
+                s.detail = detail
+                if let project { s.project = project }
             }
-            if activity != self.activity || detail != self.detail {
-                log.notice("activity=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
-            }
-            self.activity = activity
-            self.detail = detail
-            if let cwd { self.project = URL(fileURLWithPath: cwd).lastPathComponent }
-            self.activitySince = Date()
+            s.lastEvent = now
+            self.agents[agent] = s
         }
     }
-
-    // MARK: - Timeouts (main thread)
 
     // MARK: - Demo & pose preview (main thread)
 
@@ -194,8 +304,7 @@ final class SessionWatcher: ObservableObject {
         let step = { [weak self] in
             guard let self else { return }
             guard index < order.count else { self.backToLive(); return }
-            let a = order[index]
-            self.present(a, detail: "Demo \(index + 1) of \(order.count)")
+            self.present(order[index], detail: "Demo \(index + 1) of \(order.count)")
             index += 1
         }
         step()
@@ -206,42 +315,51 @@ final class SessionWatcher: ObservableObject {
         demoTimer?.invalidate()
         demoTimer = nil
         isPreviewing = false
-        helperActivity = nil
-        set(.idle, "Back to watching Claude")
+        var s = agents[.claude] ?? AgentState()
+        s.helperActivity = nil
+        s.activity = .idle
+        s.detail = "Back to watching"
+        s.project = ""
+        s.since = Date()
+        agents[.claude] = s
     }
 
     private func present(_ a: Activity, detail: String) {
         isPreviewing = true
-        activity = a
-        self.detail = detail
-        project = "Demo"
+        var s = agents[.claude] ?? AgentState()
+        s.activity = a
+        s.detail = detail
+        s.project = "Demo"
+        s.since = Date()
         // show the helper kitten while "Calling a helper"
-        helperActivity = a == .delegating ? .coding : nil
-        helperLastSeen = a == .delegating ? .distantFuture : .distantPast
-        activitySince = Date()
+        s.helperActivity = a == .delegating ? .coding : nil
+        s.helperLastSeen = a == .delegating ? .distantFuture : .distantPast
+        agents[.claude] = s
     }
+
+    // MARK: - Timeouts (main thread)
 
     private func applyTimeouts() {
         if isPreviewing { return }
-        let idleFor = Date().timeIntervalSince(activitySince)
-        switch activity {
-        case .done where idleFor > 8:
-            set(.idle, "Waiting for the next task")
-        case .idle where idleFor > 180, .listening where idleFor > 300:
-            set(.sleeping, "Wake me with a task")
-        case _ where activity.isBusy && activity != .asking && idleFor > 600:
-            // nothing new for 10 minutes: the session was probably closed
-            set(.sleeping, "Wake me with a task")
-        default: break
+        let now = Date()
+        for (agent, var s) in agents {
+            let idleFor = now.timeIntervalSince(s.since)
+            var changed = false
+            switch s.activity {
+            case .done where idleFor > 8:
+                s.activity = .idle; s.detail = "Waiting for the next task"; changed = true
+            case .idle where idleFor > 180, .listening where idleFor > 300:
+                s.activity = .sleeping; s.detail = "Wake me with a task"; changed = true
+            case _ where s.activity.isBusy && s.activity != .asking && idleFor > 600:
+                // nothing new for 10 minutes: the session was probably closed
+                s.activity = .sleeping; s.detail = "Wake me with a task"; changed = true
+            default: break
+            }
+            if changed { s.since = now }
+            if s.helperActivity != nil, now.timeIntervalSince(s.helperLastSeen) > 8 {
+                s.helperActivity = nil; changed = true
+            }
+            if changed { agents[agent] = s }
         }
-        if helperActivity != nil, Date().timeIntervalSince(helperLastSeen) > 8 {
-            helperActivity = nil
-        }
-    }
-
-    private func set(_ a: Activity, _ d: String) {
-        activity = a
-        detail = d
-        activitySince = Date()
     }
 }
