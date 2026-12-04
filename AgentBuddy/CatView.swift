@@ -598,7 +598,7 @@ struct CatScene: View {
         return p
     }
 
-    private func drawScreenContent(_ ctx: inout GraphicsContext, _ r: CGRect) {
+    func drawScreenContent(_ ctx: inout GraphicsContext, _ r: CGRect) {
         func bg(_ c: Color) { ctx.fill(Path(r), with: .color(c)) }
         func bar(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ c: Color, h: CGFloat = 3) {
             ctx.fill(Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: 1.2), with: .color(c))
@@ -712,7 +712,7 @@ struct CatScene: View {
         }
     }
 
-    private func drawSymbol(_ ctx: inout GraphicsContext, _ name: String, at p: CGPoint, size: CGFloat, color: Color, rotation: Double = 0) {
+    func drawSymbol(_ ctx: inout GraphicsContext, _ name: String, at p: CGPoint, size: CGFloat, color: Color, rotation: Double = 0) {
         var img = ctx.resolve(Image(systemName: name))
         img.shading = .color(color)
         var g = ctx
