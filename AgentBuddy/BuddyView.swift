@@ -1,34 +1,65 @@
 import SwiftUI
 
-/// The floating buddy: speech bubble + animated robot (+ a mini helper when a sub-agent works).
+enum AvatarKind: String, CaseIterable, Identifiable {
+    case cat, robot
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+/// One avatar acting out an activity, in a 240 × 190 area.
+struct AvatarView: View {
+    let kind: AvatarKind
+    let activity: Activity
+    let t: Double
+    var fur: CatColor = .orange
+
+    var body: some View {
+        switch kind {
+        case .cat: CatScene(activity: activity, t: t, fur: fur)
+        case .robot: Robot(activity: activity, t: t, scale: 1).frame(width: 240, height: 190)
+        }
+    }
+}
+
+/// The floating buddy: speech bubble + avatar (+ a small helper when a sub-agent works).
 struct BuddyView: View {
     @ObservedObject var watcher: SessionWatcher
+    @AppStorage("avatar") private var avatar = AvatarKind.cat.rawValue
+    @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
+
+    static let size = CGSize(width: 340, height: 310)
+
+    private var kind: AvatarKind { AvatarKind(rawValue: avatar) ?? .cat }
+    private var fur: CatColor { CatColor(rawValue: catColor) ?? .orange }
+    /// The helper kitten gets a different coat so it is easy to tell apart.
+    private var helperFur: CatColor { fur == .gray ? .cream : .gray }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            VStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 SpeechBubble(activity: watcher.activity, detail: watcher.detail, project: watcher.project)
-                ZStack {
-                    Robot(activity: watcher.activity, t: t, scale: 1)
+                    .frame(width: 240)
+                HStack(alignment: .bottom, spacing: 2) {
+                    AvatarView(kind: kind, activity: watcher.activity, t: t, fur: fur)
+                        .frame(width: 240, height: 190)
                     if let helper = watcher.helperActivity {
-                        VStack(spacing: 2) {
-                            Text(helper.title)
+                        VStack(spacing: 3) {
+                            Text("Helper: \(helper.title)")
                                 .font(.system(size: 9, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white)
+                                .lineLimit(1)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Capsule().fill(helper.color.opacity(0.9)))
-                            Robot(activity: helper, t: t + 1.7, scale: 0.42)
-                                .frame(width: 70, height: 75)
+                            AvatarView(kind: kind, activity: helper, t: t + 1.7, fur: helperFur)
+                                .frame(width: 96, height: 76)
                         }
-                        .offset(x: 82, y: 22)
-                        .transition(.scale.combined(with: .opacity))
+                        .frame(width: 96)
+                        .transition(.scale(scale: 0.3, anchor: .bottomLeading).combined(with: .opacity))
                     }
                 }
-                .frame(width: 240, height: 185)
             }
-            .frame(width: 250, height: 300, alignment: .bottom)
-            .animation(.spring(duration: 0.35), value: watcher.activity)
+            .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomLeading)
             .animation(.spring(duration: 0.35), value: watcher.helperActivity)
         }
     }

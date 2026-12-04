@@ -22,6 +22,8 @@ struct MenuBarLabel: View {
 struct MenuContent: View {
     @ObservedObject var watcher: SessionWatcher
     let delegate: AppDelegate
+    @AppStorage("avatar") private var avatar = AvatarKind.cat.rawValue
+    @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
 
     var body: some View {
         Text("\(watcher.activity.title): \(watcher.detail)")
@@ -30,6 +32,13 @@ struct MenuContent: View {
         Button("Show / Hide Buddy") { delegate.toggleBuddy() }
             .keyboardShortcut("b")
         Button("Move Buddy to Corner") { delegate.resetPosition() }
+        Divider()
+        Picker("Avatar", selection: $avatar) {
+            ForEach(AvatarKind.allCases) { Text($0.title).tag($0.rawValue) }
+        }
+        Picker("Cat Color", selection: $catColor) {
+            ForEach(CatColor.allCases) { Text($0.title).tag($0.rawValue) }
+        }
         Divider()
         Button("Quit Agent Buddy") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
@@ -50,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         watcher.start()
 
-        let size = NSSize(width: 250, height: 300)
+        let size = NSSize(width: BuddyView.size.width, height: BuddyView.size.height)
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
@@ -77,10 +86,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let all: [Activity] = [.sleeping, .idle, .listening, .thinking, .reading, .researching, .coding,
                                .running, .building, .testing, .planning, .delegating, .asking,
                                .explaining, .done, .oops, .working]
+        let kind = AvatarKind(rawValue: UserDefaults.standard.string(forKey: "avatar") ?? "") ?? .cat
+        let fur = CatColor(rawValue: UserDefaults.standard.string(forKey: "catColor") ?? "") ?? .orange
+        let time = Double(ProcessInfo.processInfo.environment["PREVIEW_T"] ?? "") ?? 1000.3
         for a in all {
             let view = VStack(spacing: 4) {
                 SpeechBubble(activity: a, detail: "Preview detail text", project: "AgentBuddy")
-                Robot(activity: a, t: 1000.3, scale: 1).frame(width: 240, height: 185)
+                AvatarView(kind: kind, activity: a, t: time, fur: fur).frame(width: 240, height: 190)
             }
             .frame(width: 250, height: 300, alignment: .bottom)
             .background(Color(white: 0.85))
