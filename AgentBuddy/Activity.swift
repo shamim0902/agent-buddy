@@ -126,6 +126,8 @@ enum ToolMapper {
             return (.delegating, str("description").map { short($0) } ?? "Sending work to a helper")
         case "askuserquestion":
             return (.asking, "Waiting for you to choose")
+        case "subagenthandback", "sendmessage":
+            return (.done, "Reporting back")
         case "wrap_up":
             return (.explaining, "Wrapping up")
         case "screenshot", "control", "computer", "zoom", "javascript_tool", "read_console_messages":
