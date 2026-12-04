@@ -1,6 +1,6 @@
 # Agent Buddy
 
-A little cat that sits at its desk on your Mac desktop and acts out what your Claude Code agent is doing, live.
+A little cat that sits at its desk on your Mac desktop and acts out what your AI coding agents are doing, live: **Claude Code** and **Codex**.
 It types on its laptop, puts on glasses to read, grabs a magnifying glass to research, wears a hard hat for builds,
 sips coffee between tasks, celebrates with confetti when it's done, and falls asleep when nothing is happening.
 The laptop screen shows what it's working on: code being typed, a terminal, a browser, a checklist, a build bar.
@@ -11,9 +11,16 @@ Prefer a robot? Pick it from the menu bar (Avatar → Robot). Cat coats: Orange,
 
 ![Robot poses](docs/robot-poses.png)
 
+## Claude and Codex
+Each agent gets its own cat with a name tag: Claude wears the coat you pick, Codex is a black cat (gray if Claude is black).
+When both are working, they sit side by side; when only one is active, it gets the stage alone.
+
+![Claude and Codex side by side](docs/duo.png)
+
 ## How it works
-Claude Code writes every step of a session to `~/.claude/projects/**/*.jsonl`.
-Agent Buddy follows those files (read-only) and maps each step to an activity:
+Claude Code writes every step of a session to `~/.claude/projects/**/*.jsonl`, and Codex to `~/.codex/sessions/YYYY/MM/DD/*.jsonl`.
+Agent Buddy follows those files (read-only) and maps each step to an activity. For Codex, shell commands are sorted by what they do:
+`cat`/`sed`/`rg` → reading, builds and tests → building, `curl` → researching, `apply_patch` → writing code. For Claude:
 
 | Step in the log | Robot |
 |---|---|
@@ -27,7 +34,7 @@ Agent Buddy follows those files (read-only) and maps each step to an activity:
 | Failed tool | Oops (× eyes, sweat drop) |
 | Final reply | All done! (jumping, confetti), then a coffee break, then sleep |
 
-No Claude Code settings are changed, and nothing leaves your Mac.
+No Claude Code or Codex settings are changed, and nothing leaves your Mac.
 
 ## Use
 - Drag the robot anywhere; its position is remembered.
@@ -49,8 +56,8 @@ open build/Build/Products/Debug/AgentBuddy.app
 Developer helper: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <folder>` saves a PNG of every pose.
 
 ## Code
-- `Activity.swift`: activities, colours, and the tool-name → activity mapping
-- `SessionWatcher.swift`: follows the session logs and publishes the current activity
+- `Activity.swift`: activities, colours, and the tool/command → activity mapping for Claude and Codex
+- `SessionWatcher.swift`: follows the Claude and Codex session logs and publishes what each agent is doing
 - `CatView.swift`: the cat, its desk and laptop, expressions, props and screen content
 - `BuddyView.swift`: the robot, the speech bubble, and the helper layout
 - `SoundEngine.swift`: the sound synthesizer and which sound plays for which activity
