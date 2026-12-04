@@ -1,13 +1,18 @@
 # Agent Buddy
 
-A little cat that sits at its desk on your Mac desktop and acts out what your AI coding agents are doing, live: **Claude Code** and **Codex**.
+A little **3D cat** that sits at its desk on your Mac desktop and acts out what your AI coding agents are doing, live: **Claude Code** and **Codex**.
 It types on its laptop, puts on glasses to read, grabs a magnifying glass to research, wears a hard hat for builds,
 sips coffee between tasks, celebrates with confetti when it's done, and falls asleep when nothing is happening.
 The laptop screen shows what it's working on: code being typed, a terminal, a browser, a checklist, a build bar.
 
-![All 17 cat poses](docs/poses.png)
+![All 17 poses of the 3D cat](docs/poses.png)
 
-Prefer a robot? Pick it from the menu bar (Avatar → Robot). Cat coats: Orange, Gray, Black, Cream.
+The cat is a real 3D scene (SceneKit): soft lighting and shadows, glossy eyes, extruded 3D `?` `!` `Z`, spinning confetti and hearts,
+and every move eases smoothly into the next. Prefer the original flat style? Menu ▸ **Avatar ▸ Flat Cat**.
+
+![Flat cat poses](docs/flat-poses.png)
+
+Prefer a robot? Pick it from the menu bar (Avatar ▸ Robot). Cat coats: Orange, Gray, Black, Cream.
 
 ![Robot poses](docs/robot-poses.png)
 
@@ -58,7 +63,8 @@ Developer helper: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <f
 ## Code
 - `Activity.swift`: activities, colours, and the tool/command → activity mapping for Claude and Codex
 - `SessionWatcher.swift`: follows the Claude and Codex session logs and publishes what each agent is doing
-- `CatView.swift`: the cat, its desk and laptop, expressions, props and screen content
+- `Cat3D.swift`: the 3D cat scene: model, lighting, expressions, props, effects and smooth pose blending
+- `CatView.swift`: the flat cat, plus the animated laptop-screen art (also used as the 3D laptop's screen)
 - `BuddyView.swift`: the robot, the speech bubble, and the helper layout
 - `SoundEngine.swift`: the sound synthesizer and which sound plays for which activity
 - `AgentBuddyApp.swift`: menu bar item, the floating always-on-top window, and when sounds play
