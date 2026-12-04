@@ -1,9 +1,15 @@
 # Agent Buddy
 
-A little robot that floats on your Mac desktop and acts out what your Claude Code agent is doing, live.
-It reads, researches, types code, runs commands, celebrates when a task is done, and falls asleep when nothing is happening.
+A little cat that sits at its desk on your Mac desktop and acts out what your Claude Code agent is doing, live.
+It types on its laptop, puts on glasses to read, grabs a magnifying glass to research, wears a hard hat for builds,
+sips coffee between tasks, celebrates with confetti when it's done, and falls asleep when nothing is happening.
+The laptop screen shows what it's working on: code being typed, a terminal, a browser, a checklist, a build bar.
 
-![All 17 poses](docs/poses.png)
+![All 17 cat poses](docs/poses.png)
+
+Prefer a robot? Pick it from the menu bar (Avatar → Robot). Cat coats: Orange, Gray, Black, Cream.
+
+![Robot poses](docs/robot-poses.png)
 
 ## How it works
 Claude Code writes every step of a session to `~/.claude/projects/**/*.jsonl`.
@@ -16,7 +22,7 @@ Agent Buddy follows those files (read-only) and maps each step to an activity:
 | Edit, Write | Writing code (laptop, flying `{ }`) |
 | Bash | Running a command (terminal), or Building & testing for build/test commands |
 | Plan / task-list updates | Planning (clipboard) |
-| Agent / Task | Calling a helper (a mini robot shows the helper's own activity) |
+| Agent / Task | Calling a helper (a helper kitten appears at its own little desk) |
 | AskUserQuestion | Needs your answer (hand up, `?`) |
 | Failed tool | Oops (× eyes, sweat drop) |
 | Final reply | All done! (jumping, confetti), then a coffee break, then sleep |
@@ -25,7 +31,7 @@ No Claude Code settings are changed, and nothing leaves your Mac.
 
 ## Use
 - Drag the robot anywhere; its position is remembered.
-- Menu bar icon: shows the current activity, **Show / Hide Buddy** (⌘B), **Move Buddy to Corner**, **Quit**.
+- Menu bar icon: shows the current activity, **Show / Hide Buddy** (⌘B), **Move Buddy to Corner**, **Avatar** (Cat / Robot), **Cat Color**, **Quit**.
 - With several sessions open, the robot follows whichever one acted most recently; the bubble shows its project folder.
 
 ## Build
@@ -41,5 +47,6 @@ Developer helper: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <f
 ## Code
 - `Activity.swift`: activities, colours, and the tool-name → activity mapping
 - `SessionWatcher.swift`: follows the session logs and publishes the current activity
-- `BuddyView.swift`: the robot, its props and animations, and the speech bubble
+- `CatView.swift`: the cat, its desk and laptop, expressions, props and screen content
+- `BuddyView.swift`: the robot, the speech bubble, and the helper layout
 - `AgentBuddyApp.swift`: menu bar item and the floating, always-on-top window
