@@ -1,0 +1,473 @@
+import SwiftUI
+
+/// The floating buddy: speech bubble + animated robot (+ a mini helper when a sub-agent works).
+struct BuddyView: View {
+    @ObservedObject var watcher: SessionWatcher
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            VStack(spacing: 4) {
+                SpeechBubble(activity: watcher.activity, detail: watcher.detail, project: watcher.project)
+                ZStack {
+                    Robot(activity: watcher.activity, t: t, scale: 1)
+                    if let helper = watcher.helperActivity {
+                        VStack(spacing: 2) {
+                            Text(helper.title)
+                                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(helper.color.opacity(0.9)))
+                            Robot(activity: helper, t: t + 1.7, scale: 0.42)
+                                .frame(width: 70, height: 75)
+                        }
+                        .offset(x: 82, y: 22)
+                        .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .frame(width: 240, height: 185)
+            }
+            .frame(width: 250, height: 300, alignment: .bottom)
+            .animation(.spring(duration: 0.35), value: watcher.activity)
+            .animation(.spring(duration: 0.35), value: watcher.helperActivity)
+        }
+    }
+}
+
+// MARK: - Speech bubble
+
+struct SpeechBubble: View {
+    let activity: Activity
+    let detail: String
+    let project: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: activity.symbol).foregroundStyle(activity.color)
+                Text(activity.title).font(.system(size: 13, weight: .bold, design: .rounded))
+            }
+            Text(detail)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .lineLimit(2)
+                .foregroundStyle(.white.opacity(0.85))
+            if !project.isEmpty {
+                Label(project, systemImage: "folder.fill")
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 11).padding(.vertical, 8)
+        .frame(maxWidth: 230, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.black.opacity(0.78))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(activity.color.opacity(0.7), lineWidth: 1.2))
+        )
+        .overlay(alignment: .bottom) {
+            Triangle().fill(Color.black.opacity(0.78))
+                .frame(width: 14, height: 8)
+                .offset(y: 7)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct Triangle: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+            p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+            p.closeSubpath()
+        }
+    }
+}
+
+// MARK: - Robot
+
+struct Robot: View {
+    let activity: Activity
+    let t: Double
+    let scale: CGFloat
+
+    private var color: Color { activity.color }
+
+    var body: some View {
+        ZStack {
+            // floor shadow
+            Ellipse().fill(.black.opacity(0.22))
+                .frame(width: 96 - jump * 1.5, height: 12)
+                .offset(y: 72)
+
+            behindEffects
+
+            ZStack {
+                arm(left: true)
+                arm(left: false)
+                antenna
+                torso
+                face
+            }
+            .offset(y: bob - jump)
+            .rotationEffect(.degrees(tilt))
+
+            prop
+            frontEffects
+        }
+        .frame(width: 220, height: 180)
+        .scaleEffect(scale)
+    }
+
+    // MARK: motion
+
+    private var bob: CGFloat {
+        switch activity {
+        case .sleeping: CGFloat(sin(t * 1.2)) * 2
+        case .coding: CGFloat(sin(t * 18)) * 1.2
+        case .running, .building: CGFloat(sin(t * 7)) * 2.5
+        case .asking, .listening: CGFloat(sin(t * 5)) * 3
+        default: CGFloat(sin(t * 2.4)) * 3
+        }
+    }
+
+    private var jump: CGFloat {
+        activity == .done ? CGFloat(abs(sin(t * 5))) * 16 : 0
+    }
+
+    private var tilt: Double {
+        switch activity {
+        case .thinking: 6 * sin(t * 1.3)
+        case .sleeping: 8
+        case .oops: 4 * sin(t * 14)
+        case .reading: 3 * sin(t * 1.5)
+        default: 0
+        }
+    }
+
+    // MARK: parts
+
+    private var torso: some View {
+        RoundedRectangle(cornerRadius: 34, style: .continuous)
+            .fill(LinearGradient(colors: [color.opacity(0.95), color.mix(with: .black, by: 0.35)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous)
+                .stroke(.white.opacity(0.35), lineWidth: 1.5))
+            .frame(width: 112, height: 102)
+            .shadow(color: color.opacity(0.55), radius: 10)
+    }
+
+    private var antenna: some View {
+        let glow = 0.6 + 0.4 * sin(t * (activity.isBusy ? 8 : 2))
+        return ZStack {
+            Capsule().fill(.white.opacity(0.7)).frame(width: 4, height: 18).offset(y: -58)
+            Circle().fill(color.mix(with: .white, by: 0.4))
+                .frame(width: 12, height: 12)
+                .shadow(color: color, radius: 6 * glow)
+                .opacity(0.5 + 0.5 * glow)
+                .offset(y: -70)
+        }
+    }
+
+    private func arm(left: Bool) -> some View {
+        let s: Double = left ? 1 : -1
+        var angle: Double = 18 * s // hanging, slightly out
+        switch activity {
+        case .coding:
+            angle = (left ? -55 : 55) + 12 * sin(t * 22 + (left ? 0 : .pi))
+        case .reading, .testing, .planning:
+            angle = left ? -50 : 50
+        case .asking:
+            angle = left ? 20 : -150 + 25 * sin(t * 9)
+        case .done:
+            angle = (left ? 150 : -150) + 15 * sin(t * 10)
+        case .building:
+            angle = left ? 20 : -70 + 50 * sin(t * 7)
+        case .running:
+            angle = (left ? -40 : 40) + 8 * sin(t * 12)
+        case .researching:
+            angle = left ? -45 : -110 + 15 * sin(t * 2)
+        case .thinking:
+            angle = left ? 18 : -130
+        case .oops:
+            angle = (left ? 160 : -160) + 6 * sin(t * 20)
+        case .sleeping, .idle:
+            angle = left ? 8 : -8
+        default: break
+        }
+        return Capsule()
+            .fill(color.mix(with: .black, by: 0.2))
+            .overlay(Capsule().stroke(.white.opacity(0.3), lineWidth: 1))
+            .frame(width: 15, height: 42)
+            .rotationEffect(.degrees(angle), anchor: .top)
+            .offset(x: left ? -60 : 60, y: 2)
+    }
+
+    private var face: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(white: 0.07))
+                .frame(width: 86, height: 58)
+            HStack(spacing: 24) {
+                eye(left: true)
+                eye(left: false)
+            }
+            .offset(x: lookX, y: -6 + lookY)
+            mouth.offset(x: lookX * 0.5, y: 14)
+        }
+        .offset(y: -8)
+    }
+
+    private var lookX: CGFloat {
+        switch activity {
+        case .reading: CGFloat(sin(t * 3)) * 7          // scanning lines
+        case .researching: CGFloat(sin(t * 1.2)) * 6
+        case .coding: 3
+        case .thinking: -6
+        default: CGFloat(sin(t * 0.5)) * 2
+        }
+    }
+
+    private var lookY: CGFloat {
+        switch activity {
+        case .thinking: -5
+        case .coding, .reading, .running, .building, .testing, .planning: 4
+        default: 0
+        }
+    }
+
+    private let eyeColor = Color(red: 0.6, green: 0.95, blue: 1.0)
+
+    @ViewBuilder
+    private func eye(left: Bool) -> some View {
+        switch activity {
+        case .sleeping:
+            Capsule().fill(eyeColor.opacity(0.7)).frame(width: 14, height: 3)
+        case .done:
+            HappyEye().stroke(eyeColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                .frame(width: 14, height: 8)
+        case .oops:
+            Text("×").font(.system(size: 22, weight: .heavy, design: .rounded)).foregroundStyle(eyeColor)
+                .frame(width: 14, height: 16)
+        case .listening, .asking:
+            Circle().fill(eyeColor).frame(width: 15, height: 15)
+                .overlay(Circle().fill(.white).frame(width: 5, height: 5).offset(x: 3, y: -3))
+        default:
+            // blink every ~4 s
+            let phase = (t + (left ? 0 : 0.02)).truncatingRemainder(dividingBy: 4.2)
+            let h: CGFloat = phase < 0.12 ? 2 : (activity == .idle ? 9 : 17)
+            Capsule().fill(eyeColor).frame(width: 11, height: h)
+                .shadow(color: eyeColor.opacity(0.8), radius: 4)
+        }
+    }
+
+    @ViewBuilder
+    private var mouth: some View {
+        switch activity {
+        case .done, .explaining:
+            HappyEye().stroke(eyeColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .frame(width: 18, height: 7).rotationEffect(.degrees(180))
+        case .listening, .asking:
+            Circle().stroke(eyeColor, lineWidth: 2.5).frame(width: 8, height: 8)
+        case .oops:
+            Wave().stroke(eyeColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .frame(width: 18, height: 5)
+        case .sleeping:
+            Circle().stroke(eyeColor.opacity(0.6), lineWidth: 2)
+                .frame(width: 5 + CGFloat(sin(t * 1.2) + 1) * 2, height: 5 + CGFloat(sin(t * 1.2) + 1) * 2)
+        default:
+            Capsule().fill(eyeColor.opacity(0.85)).frame(width: 14, height: 3)
+        }
+    }
+
+    // MARK: props
+
+    @ViewBuilder
+    private var prop: some View {
+        switch activity {
+        case .coding:
+            Image(systemName: "laptopcomputer")
+                .font(.system(size: 64, weight: .regular))
+                .foregroundStyle(.white, Color(white: 0.75))
+                .shadow(color: color, radius: 8)
+                .offset(y: 48)
+        case .reading:
+            Image(systemName: "book.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(.white)
+                .rotationEffect(.degrees(sin(t * 1.5) * 4))
+                .shadow(color: color, radius: 6)
+                .offset(x: 0, y: 46)
+        case .researching:
+            ZStack {
+                Image(systemName: "globe.americas.fill")
+                    .font(.system(size: 42))
+                    .foregroundStyle(.white, color.mix(with: .white, by: 0.3))
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(.yellow)
+                    .offset(x: CGFloat(cos(t * 2)) * 14, y: CGFloat(sin(t * 2)) * 10)
+            }
+            .shadow(color: color, radius: 6)
+            .offset(x: 72, y: -34)
+        case .running:
+            ZStack {
+                Image(systemName: "terminal.fill")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.white)
+                Text("_").font(.system(size: 18, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.green)
+                    .opacity(sin(t * 8) > 0 ? 1 : 0)
+                    .offset(x: 4, y: 4)
+            }
+            .shadow(color: color, radius: 6)
+            .offset(y: 48)
+        case .building:
+            Image(systemName: "hammer.fill")
+                .font(.system(size: 30))
+                .foregroundStyle(.white)
+                .rotationEffect(.degrees(-40 + 45 * sin(t * 7)), anchor: .bottomLeading)
+                .shadow(color: color, radius: 6)
+                .offset(x: 82, y: -10)
+        case .testing:
+            Image(systemName: "iphone")
+                .font(.system(size: 40))
+                .foregroundStyle(.white)
+                .overlay(Image(systemName: "checkmark").font(.system(size: 12, weight: .heavy))
+                    .foregroundStyle(.green).opacity(sin(t * 3) > 0 ? 1 : 0.2))
+                .shadow(color: color, radius: 6)
+                .offset(x: 0, y: 46)
+        case .planning:
+            Image(systemName: "list.bullet.clipboard.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(.white, color)
+                .shadow(color: color, radius: 6)
+                .offset(y: 46)
+        case .idle:
+            Image(systemName: "cup.and.saucer.fill")
+                .font(.system(size: 24))
+                .foregroundStyle(.white)
+                .offset(x: -62, y: 44)
+        case .delegating:
+            Image(systemName: "paperplane.fill")
+                .font(.system(size: 22))
+                .foregroundStyle(.white)
+                .offset(x: 40 + CGFloat((t * 40).truncatingRemainder(dividingBy: 60)),
+                        y: -30 - CGFloat((t * 25).truncatingRemainder(dividingBy: 40)))
+                .opacity(1 - (t * 40).truncatingRemainder(dividingBy: 60) / 60)
+        default:
+            EmptyView()
+        }
+    }
+
+    // MARK: effects
+
+    @ViewBuilder
+    private var behindEffects: some View {
+        if activity == .done {
+            ForEach(0..<18, id: \.self) { i in
+                let seed = Double(i) * 12.9898
+                let phase = (t * 0.55 + fract(sin(seed) * 437.5)).truncatingRemainder(dividingBy: 1)
+                let x = (fract(sin(seed * 1.7) * 921.3) - 0.5) * 200
+                Rectangle()
+                    .fill([Color.yellow, .pink, .cyan, .green, .orange][i % 5])
+                    .frame(width: 6, height: 9)
+                    .rotationEffect(.degrees(phase * 720 + Double(i) * 40))
+                    .offset(x: x, y: -95 + phase * 190)
+                    .opacity(1 - phase * 0.6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var frontEffects: some View {
+        switch activity {
+        case .sleeping:
+            ForEach(0..<3, id: \.self) { i in
+                let phase = (t * 0.35 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                Text("z")
+                    .font(.system(size: 14 + phase * 12, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white.opacity(1 - phase))
+                    .offset(x: 50 + phase * 30, y: -60 - phase * 50)
+            }
+        case .thinking:
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { i in
+                    Circle().fill(.white)
+                        .frame(width: 8, height: 8)
+                        .opacity(Int(t * 3) % 4 > i ? 1 : 0.25)
+                }
+            }
+            .padding(8)
+            .background(Capsule().fill(color.opacity(0.85)))
+            .offset(x: 70, y: -72)
+        case .coding:
+            ForEach(0..<5, id: \.self) { i in
+                let phase = (t * 0.9 + Double(i) * 0.2).truncatingRemainder(dividingBy: 1)
+                Text(["{ }", "</>", "=>", "( )", ";"][i])
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(color.mix(with: .white, by: 0.5))
+                    .offset(x: CGFloat(i - 2) * 26 + CGFloat(sin(t * 2 + Double(i))) * 6,
+                            y: 20 - phase * 110)
+                    .opacity(phase < 0.15 ? phase / 0.15 : 1 - phase)
+            }
+        case .asking:
+            Text("?")
+                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .shadow(color: color, radius: 6)
+                .offset(x: -64, y: -64 + CGFloat(sin(t * 5)) * 5)
+        case .listening:
+            Text("!")
+                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                .foregroundStyle(.yellow)
+                .offset(y: -96 + CGFloat(sin(t * 6)) * 3)
+        case .oops:
+            Image(systemName: "drop.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(.cyan)
+                .offset(x: 46, y: -40 + CGFloat((t * 30).truncatingRemainder(dividingBy: 30)))
+        case .explaining:
+            ForEach(0..<3, id: \.self) { i in
+                Capsule().fill(.white.opacity(0.85))
+                    .frame(width: [34, 26, 30][i] * CGFloat(0.6 + 0.4 * abs(sin(t * 3 + Double(i)))), height: 4)
+                    .offset(x: 80, y: -70 + CGFloat(i) * 9)
+            }
+        case .working:
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 26))
+                .foregroundStyle(.white)
+                .rotationEffect(.degrees(t * 120))
+                .offset(x: 70, y: -60)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func fract(_ x: Double) -> Double { x - floor(x) }
+}
+
+struct HappyEye: Shape { // an upside-down "U": ^
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.maxY))
+            p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.midX, y: r.minY - r.height))
+        }
+    }
+}
+
+struct Wave: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.midY))
+            let w = r.width / 4
+            for i in 0..<4 {
+                p.addQuadCurve(to: CGPoint(x: r.minX + w * CGFloat(i + 1), y: r.midY),
+                               control: CGPoint(x: r.minX + w * (CGFloat(i) + 0.5), y: i.isMultiple(of: 2) ? r.minY : r.maxY))
+            }
+        }
+    }
+}
