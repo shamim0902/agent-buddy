@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 @main
 struct AgentBuddyApp: App {
@@ -24,6 +25,8 @@ struct MenuContent: View {
     let delegate: AppDelegate
     @AppStorage("avatar") private var avatar = AvatarKind.cat.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
+    @AppStorage("soundMode") private var soundMode = SoundEngine.Mode.keyMoments.rawValue
+    @AppStorage("soundLevel") private var soundLevel = SoundEngine.Level.normal.rawValue
 
     var body: some View {
         Text("\(watcher.activity.title): \(watcher.detail)")
@@ -50,6 +53,14 @@ struct MenuContent: View {
             ForEach(CatColor.allCases) { Text($0.title).tag($0.rawValue) }
         }
         Divider()
+        Picker("Sounds", selection: $soundMode) {
+            ForEach(SoundEngine.Mode.allCases) { Text($0.title).tag($0.rawValue) }
+        }
+        Picker("Volume", selection: $soundLevel) {
+            ForEach(SoundEngine.Level.allCases) { Text($0.title).tag($0.rawValue) }
+        }
+        .onChange(of: soundLevel) { _, _ in delegate.applyVolume(); delegate.sounds.play(.mew) }
+        Divider()
         Button("Quit Agent Buddy") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -57,17 +68,81 @@ struct MenuContent: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let watcher = SessionWatcher()
+    let sounds = SoundEngine()
     private var panel: NSPanel?
+    private var bag = Set<AnyCancellable>()
+    private var lastSoundAt = Date.distantPast
+    private var lastSoundFor: [Activity: Date] = [:]
+    private var lastSipPhase = 0.0
+
+    private var soundMode: SoundEngine.Mode {
+        SoundEngine.Mode(rawValue: UserDefaults.standard.string(forKey: "soundMode") ?? "") ?? .keyMoments
+    }
+
+    func applyVolume() {
+        let level = SoundEngine.Level(rawValue: UserDefaults.standard.string(forKey: "soundLevel") ?? "") ?? .normal
+        sounds.volume = level.volume
+    }
+
+    /// Plays the sound for a new activity, unless sounds are off or it would be too noisy.
+    private func soundFor(_ a: Activity) {
+        let mode = soundMode
+        guard mode != .off else { return }
+        let now = Date()
+        if !watcher.isPreviewing {
+            if mode == .keyMoments && !SoundEngine.isKeyMoment(a) { return }
+            if now.timeIntervalSince(lastSoundAt) < 0.35 { return }                          // overall gap
+            if let last = lastSoundFor[a], now.timeIntervalSince(last) < 4 { return }         // same sound repeating
+        }
+        lastSoundAt = now
+        lastSoundFor[a] = now
+        sounds.playEntering(a)
+    }
+
+    private func startSounds() {
+        applyVolume()
+        watcher.$activity
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] a in self?.soundFor(a) }
+            .store(in: &bag)
+        // "pip-pip" when the helper kitten shows up
+        watcher.$helperActivity
+            .map { $0 != nil }
+            .removeDuplicates()
+            .filter { $0 }
+            .sink { [weak self] _ in
+                guard let self, self.soundMode != .off else { return }
+                self.sounds.play(.pipPip)
+            }
+            .store(in: &bag)
+        // a slurp each time the cat lifts its mug (same 6-second cycle as the animation)
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let phase = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6) / 6
+            defer { self.lastSipPhase = phase }
+            guard self.watcher.activity == .idle, self.soundMode != .off,
+                  (UserDefaults.standard.string(forKey: "avatar") ?? "cat") == "cat",
+                  self.lastSipPhase < 0.14, phase >= 0.14 else { return }
+            self.sounds.play(.sip)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Developer helper: `AgentBuddy --render-previews <folder>` saves a PNG of every pose and quits.
         let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--export-sounds"), i + 1 < args.count {
+            sounds.export(to: URL(fileURLWithPath: args[i + 1]))
+            NSApp.terminate(nil)
+            return
+        }
         if let i = args.firstIndex(of: "--render-previews"), i + 1 < args.count {
             renderPreviews(to: URL(fileURLWithPath: args[i + 1]))
             NSApp.terminate(nil)
             return
         }
         watcher.start()
+        startSounds()
         if args.contains("--demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.watcher.playDemo() }
         }
