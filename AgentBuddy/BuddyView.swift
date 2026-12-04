@@ -1,9 +1,15 @@
 import SwiftUI
 
 enum AvatarKind: String, CaseIterable, Identifiable {
-    case cat, robot
+    case cat3d, cat, robot
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .cat3d: "3D Cat"
+        case .cat: "Flat Cat"
+        case .robot: "Robot"
+        }
+    }
 }
 
 /// One avatar acting out an activity, in a 240 × 190 area.
@@ -15,6 +21,7 @@ struct AvatarView: View {
 
     var body: some View {
         switch kind {
+        case .cat3d: Cat3DView(activity: activity, fur: fur, timeOffset: t - Date().timeIntervalSinceReferenceDate)
         case .cat: CatScene(activity: activity, t: t, fur: fur)
         case .robot: Robot(activity: activity, t: t, scale: 1).frame(width: 240, height: 190)
         }
@@ -24,12 +31,12 @@ struct AvatarView: View {
 /// The floating buddy: speech bubble + avatar (+ a small helper when a sub-agent works).
 struct BuddyView: View {
     @ObservedObject var watcher: SessionWatcher
-    @AppStorage("avatar") private var avatar = AvatarKind.cat.rawValue
+    @AppStorage("avatarStyle") private var avatar = AvatarKind.cat3d.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
 
     static let size = CGSize(width: 500, height: 310)
 
-    private var kind: AvatarKind { AvatarKind(rawValue: avatar) ?? .cat }
+    private var kind: AvatarKind { AvatarKind(rawValue: avatar) ?? .cat3d }
     private var fur: CatColor { CatColor(rawValue: catColor) ?? .orange }
 
     /// Claude wears the chosen coat; Codex is black (gray if Claude is black).
@@ -45,7 +52,8 @@ struct BuddyView: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        // the 3D cat animates itself; only the flat avatars need SwiftUI to redraw every frame
+        TimelineView(.animation(minimumInterval: kind == .cat3d ? 1.0 : 1.0 / 30.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let shown = watcher.visibleAgents
             let scale: CGFloat = shown.count > 1 ? 0.78 : 1

@@ -23,7 +23,7 @@ struct MenuBarLabel: View {
 struct MenuContent: View {
     @ObservedObject var watcher: SessionWatcher
     let delegate: AppDelegate
-    @AppStorage("avatar") private var avatar = AvatarKind.cat.rawValue
+    @AppStorage("avatarStyle") private var avatar = AvatarKind.cat3d.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
     @AppStorage("soundMode") private var soundMode = SoundEngine.Mode.keyMoments.rawValue
     @AppStorage("soundLevel") private var soundLevel = SoundEngine.Level.normal.rawValue
@@ -174,13 +174,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let all: [Activity] = [.sleeping, .idle, .listening, .thinking, .reading, .researching, .coding,
                                .running, .building, .testing, .planning, .delegating, .asking,
                                .explaining, .done, .oops, .working]
-        // the Claude + Codex side-by-side layout
+        // the Claude + Codex side-by-side layout (3D)
+        var duoImages: [AgentKind: NSImage] = [:]
+        for (agent, act, coat) in [(AgentKind.claude, Activity.coding, CatColor.orange), (.codex, .reading, .black)] {
+            let c = Cat3DController()
+            c.fur = coat
+            c.activity = act
+            duoImages[agent] = c.snapshot(size: CGSize(width: 374, height: 296), t: 1000.3 + (agent == .codex ? 2.3 : 0))
+        }
         let duo = HStack(alignment: .bottom, spacing: 8) {
             ForEach([(AgentKind.claude, Activity.coding, CatColor.orange), (.codex, .reading, .black)], id: \.0) { agent, act, coat in
                 VStack(alignment: .leading, spacing: 4) {
                     SpeechBubble(activity: act, detail: agent == .claude ? "CatView.swift" : "Reading SKILL.md",
                                  project: "AgentBuddy", agentName: agent.name).frame(width: 187)
-                    AvatarView(kind: .cat, activity: act, t: 1000.3 + (agent == .codex ? 2.3 : 0), fur: coat)
+                    Image(nsImage: duoImages[agent] ?? NSImage()).resizable()
                         .frame(width: 187, height: 148)
                 }
             }
@@ -193,13 +200,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
             try? png.write(to: folder.appendingPathComponent("duo.png"))
         }
-        let kind = AvatarKind(rawValue: UserDefaults.standard.string(forKey: "avatar") ?? "") ?? .cat
+        let kind = AvatarKind(rawValue: ProcessInfo.processInfo.environment["PREVIEW_AVATAR"]
+            ?? UserDefaults.standard.string(forKey: "avatarStyle") ?? "") ?? .cat3d
         let fur = CatColor(rawValue: UserDefaults.standard.string(forKey: "catColor") ?? "") ?? .orange
         let time = Double(ProcessInfo.processInfo.environment["PREVIEW_T"] ?? "") ?? 1000.3
+        let cat3d = Cat3DController()
+        cat3d.fur = fur
         for a in all {
+            var still: NSImage?
+            if kind == .cat3d {
+                cat3d.activity = a
+                still = cat3d.snapshot(size: CGSize(width: 480, height: 380), t: time)
+            }
             let view = VStack(spacing: 4) {
                 SpeechBubble(activity: a, detail: "Preview detail text", project: "AgentBuddy")
-                AvatarView(kind: kind, activity: a, t: time, fur: fur).frame(width: 240, height: 190)
+                if let still {
+                    Image(nsImage: still).resizable().frame(width: 240, height: 190)
+                } else {
+                    AvatarView(kind: kind, activity: a, t: time, fur: fur).frame(width: 240, height: 190)
+                }
             }
             .frame(width: 250, height: 300, alignment: .bottom)
             .background(Color(white: 0.85))
