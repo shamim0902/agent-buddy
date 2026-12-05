@@ -45,6 +45,13 @@ When both are working, they sit side by side; when only one is active, it gets t
 
 ![Claude and Codex side by side](docs/duo.png)
 
+## New messages
+When you send Claude or Codex a message, the speech bubble shows its first words. The stick figure gets a letter:
+it flies in from outside the paper, the figure catches it, unfolds it and reads **your actual message**, holds it up
+excitedly, then salutes: "On it!" (The text stays on your Mac; it's read from the same local logs.)
+
+![A new message arrives as a letter](docs/stick-new-message.png)
+
 ## Mouse
 - **Hover** over a character: the stick figure turns to face your cursor and waves "hi!"; the 3D cat looks at your cursor with its ears up.
 - **Click** to poke it: the stick figure falls over ("ow!"), bounces ("boing!") or spins ("wheee!"); the cats blush and float hearts with a *mew*.
