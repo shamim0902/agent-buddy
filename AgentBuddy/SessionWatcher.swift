@@ -272,7 +272,8 @@ final class SessionWatcher: ObservableObject {
 
     private func emit(_ agent: AgentKind, _ activity: Activity, _ detail: String, project: String?, isSubagent: Bool) {
         DispatchQueue.main.async {
-            if self.isPreviewing { return } // demo / pose preview has the stage
+            // real work always wins: a live event ends the demo / pose preview
+            if self.isPreviewing { self.stopPreview() }
             var s = self.agents[agent] ?? AgentState()
             let now = Date()
             if isSubagent {
@@ -319,7 +320,27 @@ final class SessionWatcher: ObservableObject {
             index += 1
         }
         step()
-        demoTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in step() }
+        let timer = Timer(timeInterval: 4, repeats: true) { _ in step() }
+        RunLoop.main.add(timer, forMode: .common) // keeps going even while a menu is open
+        demoTimer = timer
+    }
+
+    /// Ends the demo / preview without touching the agents' live state.
+    private func stopPreview() {
+        demoTimer?.invalidate()
+        demoTimer = nil
+        isPreviewing = false
+        var s = agents[.claude] ?? AgentState()
+        s.helperActivity = nil
+        if s.project == "Demo" { s.project = "" }
+        agents[.claude] = s
+        log.notice("preview ended by live activity")
+    }
+
+    /// Nudges the UI after the Mac wakes up, and drops a demo left over from before the sleep.
+    func refreshAfterWake() {
+        if isPreviewing, demoTimer == nil || !(demoTimer?.isValid ?? false) { backToLive() }
+        objectWillChange.send()
     }
 
     func backToLive() {
@@ -336,6 +357,7 @@ final class SessionWatcher: ObservableObject {
     }
 
     private func present(_ a: Activity, detail: String) {
+        log.notice("preview \(a.rawValue, privacy: .public) \(detail, privacy: .public)")
         isPreviewing = true
         var s = agents[.claude] ?? AgentState()
         s.activity = a

@@ -71,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let sounds = SoundEngine()
     private var panel: NSPanel?
     private var bag = Set<AnyCancellable>()
+    /// Keeps macOS App Nap from freezing the buddy while it sits in the background.
+    private var noNap: NSObjectProtocol?
     private var lastSoundAt = Date.distantPast
     private var lastSoundFor: [Activity: Date] = [:]
 
@@ -137,6 +139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         watcher.start()
         startSounds()
+        noNap = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                                                      reason: "Agent Buddy shows live agent activity")
+        // after sleep or screen lock, make sure the window catches up
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.watcher.refreshAfterWake() }
+        }
         if args.contains("--demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.watcher.playDemo() }
         }
