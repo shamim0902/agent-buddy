@@ -25,6 +25,7 @@ struct MenuContent: View {
     let delegate: AppDelegate
     @AppStorage("avatarStyle") private var avatar = AvatarKind.cat3d.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
+    @AppStorage("buddySize") private var buddySize = BuddySize.medium.rawValue
     @AppStorage("soundMode") private var soundMode = SoundEngine.Mode.keyMoments.rawValue
     @AppStorage("soundLevel") private var soundLevel = SoundEngine.Level.normal.rawValue
 
@@ -58,6 +59,9 @@ struct MenuContent: View {
         Divider()
         Picker("Avatar", selection: $avatar) {
             ForEach(AvatarKind.allCases) { Text($0.title).tag($0.rawValue) }
+        }
+        Picker("Size", selection: $buddySize) {
+            ForEach(BuddySize.allCases) { Text($0.title).tag($0.rawValue) }
         }
         Picker("Cat Color", selection: $catColor) {
             ForEach(CatColor.allCases) { Text($0.title).tag($0.rawValue) }
@@ -456,6 +460,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let coat = defaults.string(forKey: "catColor") ?? CatColor.orange.rawValue
+        let size = defaults.string(forKey: "buddySize") ?? BuddySize.medium.rawValue
+        menu.addSubmenu("Size", symbol: "arrow.up.left.and.arrow.down.right") { sub in
+            for z in BuddySize.allCases {
+                sub.addItem(ActionItem(z.title, checked: z.rawValue == size) { defaults.set(z.rawValue, forKey: "buddySize") })
+            }
+        }
         menu.addSubmenu("Cat Color", symbol: "paintpalette") { sub in
             for c in CatColor.allCases {
                 sub.addItem(ActionItem(c.title, checked: c.rawValue == coat) { defaults.set(c.rawValue, forKey: "catColor") })

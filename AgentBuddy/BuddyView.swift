@@ -1,5 +1,19 @@
 import SwiftUI
 
+/// How big each character block is.
+enum BuddySize: String, CaseIterable, Identifiable {
+    case small, medium, large
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var scale: CGFloat {
+        switch self {
+        case .small: 0.66
+        case .medium: 0.82
+        case .large: 1
+        }
+    }
+}
+
 enum AvatarKind: String, CaseIterable, Identifiable {
     case cat3d, cat, stick, robot
     var id: String { rawValue }
@@ -69,6 +83,7 @@ struct BuddyView: View {
     @ObservedObject var interaction: Interaction
     @AppStorage("avatarStyle") private var avatar = AvatarKind.cat3d.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
+    @AppStorage("buddySize") private var buddySize = BuddySize.medium.rawValue
 
     static let size = CGSize(width: 500, height: 310)
 
@@ -103,7 +118,8 @@ struct BuddyView: View {
             let canCollapse = watcher.showAllWhenIdle && all.count > 1 && !all.allSatisfy(watcher.isActive)
             let chip: String? = display.hidden > 0 ? "🗂 +\(display.hidden)" : canCollapse ? "collapse" : nil
             let coats = coats(for: all)
-            let scale: CGFloat = [1, 1, 0.78, 0.62, 0.5][min(shown.count, 4)]
+            let base = (BuddySize(rawValue: buddySize) ?? .medium).scale
+            let scale: CGFloat = base * [1, 1, 0.82, 0.66, 0.54][min(shown.count, 4)]
             HStack(alignment: .bottom, spacing: shown.count > 2 ? 4 : 8) {
                 ForEach(Array(shown.enumerated()), id: \.element) { index, agent in
                     column(agent, state: watcher.agents[agent] ?? AgentState(), t: t + Double(index) * 2.3, scale: scale,
@@ -135,11 +151,11 @@ struct BuddyView: View {
             SpeechBubble(activity: s.activity, detail: s.detail, project: watcher.title(for: agent) ?? s.project,
                          agentName: name, agent: agent,
                          showClose: interaction.hoverAgent == agent && agent != .demo && agent != .placeholder,
-                         chip: chip)
+                         chip: chip, textScale: min(1, max(0.72, w / 240)))
                 .frame(width: w)
                 .overlay(alignment: .topLeading) {
                     // to the left of the bubble, where the window has free room
-                    if !tucked.isEmpty { tuckedList(tucked).offset(x: -238) }
+                    if !tucked.isEmpty { tuckedList(tucked).offset(x: -238) }   // list is 230 wide
                 }
             HStack(alignment: .bottom, spacing: 2) {
                 AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: coat,
@@ -206,30 +222,34 @@ struct SpeechBubble: View {
     var showClose = false
     /// "🗂 +2" when sessions are tucked away, or "collapse" when they can be folded again.
     var chip: String? = nil
+    /// Smaller blocks get smaller text (1 = full size).
+    var textScale: CGFloat = 1
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
+        let k = textScale
+        VStack(alignment: .leading, spacing: 2 * k) {
+            HStack(spacing: 5 * k) {
                 Image(systemName: activity.symbol).foregroundStyle(activity.color)
-                Text(activity.title).font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 13 * k))
+                Text(activity.title).font(.system(size: 13 * k, weight: .bold, design: .rounded))
                     .lineLimit(1)
             }
             Text(detail)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .lineLimit(2)
+                .font(.system(size: 11 * k, weight: .medium, design: .rounded))
+                .lineLimit(k < 0.9 ? 1 : 2)
                 .foregroundStyle(.white.opacity(0.85))
             if !project.isEmpty || agentName != nil {
                 HStack(spacing: 4) {
                     if !project.isEmpty {
                         Label(project, systemImage: "folder.fill")
-                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .font(.system(size: 9.5 * k, weight: .medium, design: .rounded))
                             .foregroundStyle(.white.opacity(0.55))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 2)
                     if let chip {
                         Text(chip)
-                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .font(.system(size: 9 * k, weight: .heavy, design: .rounded))
                             .lineLimit(1)
                             .fixedSize()
                             .foregroundStyle(.white)
@@ -241,7 +261,7 @@ struct SpeechBubble: View {
                     }
                     if let agentName {
                         Text(agentName)
-                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .font(.system(size: 9 * k, weight: .heavy, design: .rounded))
                             .lineLimit(1)
                             .fixedSize()                       // never wrap the name; the folder name shrinks instead
                             .foregroundStyle(.black.opacity(0.8))
@@ -252,12 +272,12 @@ struct SpeechBubble: View {
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 11).padding(.vertical, 8)
+        .padding(.horizontal, 11 * k).padding(.vertical, 8 * k)
         .frame(maxWidth: 230, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 14 * k, style: .continuous)
                 .fill(Color.black.opacity(0.78))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .overlay(RoundedRectangle(cornerRadius: 14 * k, style: .continuous)
                     .stroke(activity.color.opacity(0.7), lineWidth: 1.2))
         )
         .overlay(alignment: .bottom) {

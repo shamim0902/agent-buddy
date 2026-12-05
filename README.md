@@ -96,6 +96,7 @@ No Claude Code or Codex settings are changed, and nothing leaves your Mac.
 
 ## Use
 - Drag the robot anywhere; its position is remembered.
+- **Size:** Small, Medium (default) or Large, from the right-click or menu-bar menu.
 - Menu bar icon: shows the current activity, **Show / Hide Buddy** (⌘B), **Move Buddy to Corner**, **Avatar** (Cat / Robot), **Cat Color**, **Quit**.
 - **See every animation:** menu bar ▸ **▶ Play All Animations** (about 4 s per pose), or **Show Pose ▸** to pick one. **● Back to Live** returns to following Claude (any real agent activity also ends the demo right away). You can also launch with `--demo`.
 - **Sounds** (all synthesized in the app, no audio files): a ding and a little *mew* for a new task, a chime when done, a cartoon *bwomp* on errors,
