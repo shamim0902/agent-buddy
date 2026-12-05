@@ -89,7 +89,7 @@ enum Gag: String, CaseIterable {
         case .pushups: [0.7]
         case .kickups: [0.0]
         case .hiWave: [0.4]
-        case .mailDelivery: [0.22, 0.5, 0.8, 1.6, 2.5, 3.2]
+        case .mailDelivery: [0.22, 0.5, 0.8, 1.6, 2.5, 3.2, 4.4, 5.8, 8.4]
         case .pokedFall: [0.2, 0.8]
         case .pokedBoing: [0.5]
         case .pokedSpin: [0.3]
@@ -1472,6 +1472,17 @@ struct StickScene: View {
                 }
             }
             if lt > 2.85 && lt < 3.7 { text("On it!", CGPoint(x: head.x + 30, y: head.y - 18), size: 13, color: accent) }
+            if lt >= 3.7 {
+                let (phase, c) = readyPhase(lt - 3.6)
+                switch phase {
+                case .stretch:
+                    if c > 0.2 { text("stretch!", CGPoint(x: head.x + 30, y: head.y - 26), size: 11, color: .gray) }
+                case .knuckles:
+                    if abs(sin(c * 5)) > 0.85 { text("crack!", CGPoint(x: head.x + 34, y: head.y + 4), size: 11, color: .orange) }
+                case .pace:
+                    thoughtCloud(&ctx, head)
+                }
+            }
         case .hiWave:
             text("hi!", CGPoint(x: head.x + 18 * p.facing, y: head.y - 22 + CGFloat(sin(t * 4)) * 2), size: 13, color: accent)
         case .pokedFall:
@@ -1964,9 +1975,41 @@ struct StickScene: View {
             p.head = -4
             p.torso = -3
         } else {
-            reading(lt)
+            getReady(&p, lt - 3.6)
         }
         return p
+    }
+
+    /// While waiting for the agent's first real step: stretch, crack knuckles, pace re-reading the letter.
+    private enum ReadyPhase { case stretch, knuckles, pace }
+
+    private func readyPhase(_ u: Double) -> (ReadyPhase, Double) {
+        let c = u.truncatingRemainder(dividingBy: 6.5)
+        if c < 1.6 { return (.stretch, c) }
+        if c < 3.0 { return (.knuckles, c - 1.6) }
+        return (.pace, c - 3.0)
+    }
+
+    private func getReady(_ p: inout StickPose, _ u: Double) {
+        let (phase, c) = readyPhase(u)
+        switch phase {
+        case .stretch: // arms overhead, bending side to side
+            p.torso = sin(c * 4) * 16
+            p.handFront = CGVector(dx: 6, dy: -38); p.handBack = CGVector(dx: -4, dy: -38)
+            p.head = -10 + sin(c * 4) * 6
+            p.footFront = CGVector(dx: 13, dy: 49); p.footBack = CGVector(dx: -13, dy: 49)
+        case .knuckles: // hands together, pushing forward: crack!
+            let push = abs(sin(c * 5))
+            p.handFront = CGVector(dx: 16 + 10 * push, dy: 8); p.handBack = CGVector(dx: 12 + 10 * push, dy: 10)
+            p.torso = 4; p.head = 8
+        case .pace: // walks back and forth, glancing at the letter
+            let w = c * 2.2
+            p.hip.x = 96 + sin(w) * 34
+            p.facing = max(-1, min(1, cos(w) * 5))
+            stepLegs(&p, c, stride: abs(cos(w)) * 11)
+            p.handFront = CGVector(dx: 16, dy: 12); p.handBack = CGVector(dx: -10, dy: 26)
+            p.head = 14 + sin(c * 3) * 4
+        }
     }
 
     /// The flying envelope, then the open letter showing the start of your message.
@@ -1998,7 +2041,21 @@ struct StickScene: View {
             g.fill(Path(ellipseIn: CGRect(x: -2.5, y: -1.5, width: 5, height: 5)), with: .color(.red))
             return
         }
-        guard lt < 2.8 || lt >= 3.6 else { return }   // tucked away during the salute
+        if lt >= 3.6 { // getting ready: only a small letter while pacing
+            guard case (.pace, _) = readyPhase(lt - 3.6) else { return }
+            var g = ctx
+            g.translateBy(x: hf.x + 6 * p.facing, y: hf.y - 8)
+            g.rotate(by: .degrees(-6 * p.facing))
+            let small = CGRect(x: -11, y: -8, width: 22, height: 16)
+            g.fill(Path(roundedRect: small, cornerRadius: 1.5), with: .color(.white))
+            g.stroke(Path(roundedRect: small, cornerRadius: 1.5), with: .color(.gray.opacity(0.6)), lineWidth: 1)
+            for i in 0..<3 {
+                var l = Path(); l.move(to: CGPoint(x: -7, y: -3 + CGFloat(i) * 4)); l.addLine(to: CGPoint(x: [7, 4, 6][i], y: -3 + CGFloat(i) * 4))
+                g.stroke(l, with: .color(.gray.opacity(0.5)), lineWidth: 1)
+            }
+            return
+        }
+        guard lt < 2.8 else { return }   // tucked away during the salute
         // the open letter, held in both hands
         let grow = lt < 1.0 ? smooth((lt - 0.6) / 0.4) : 1
         let mid = CGPoint(x: (hf.x + hb.x) / 2, y: (hf.y + hb.y) / 2)
