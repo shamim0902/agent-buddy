@@ -21,6 +21,7 @@ struct AgentState: Equatable {
     var activity: Activity = .sleeping
     var detail = "Waiting for a task…"
     var project = ""
+    var cwd = ""                        // full path of the project folder
     var since = Date()                  // when `activity` started
     var lastEvent = Date.distantPast    // last real event from the logs
     var helperActivity: Activity?       // a sub-agent's activity, shown as a helper kitten
@@ -166,7 +167,7 @@ final class SessionWatcher: ObservableObject {
               let payload = obj["payload"] as? [String: Any],
               let cwd = payload["cwd"] as? String
         else { return nil }
-        return URL(fileURLWithPath: cwd).lastPathComponent
+        return cwd
     }
 
     private func readNew(_ url: URL) {
@@ -205,7 +206,7 @@ final class SessionWatcher: ObservableObject {
               let type = obj["type"] as? String,
               type == "assistant" || type == "user"
         else { return }
-        let cwd = (obj["cwd"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent }
+        let cwd = obj["cwd"] as? String
         let message = obj["message"] as? [String: Any] ?? [:]
         let emit = { (a: Activity, d: String) in self.emit(.claude, a, d, project: cwd, isSubagent: isSubagent) }
 
@@ -290,7 +291,10 @@ final class SessionWatcher: ObservableObject {
                 if activity != s.activity { s.since = now }
                 s.activity = activity
                 s.detail = detail
-                if let project { s.project = project }
+                if let project, !project.isEmpty {
+                    s.cwd = project
+                    s.project = URL(fileURLWithPath: project).lastPathComponent
+                }
             }
             s.lastEvent = now
             self.agents[agent] = s
