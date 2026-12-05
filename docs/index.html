@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Buddy: a desk buddy that acts out what Claude Code and Codex are doing</title>
+<meta name="description" content="A little 3D cat (or stick figure) on your Mac desktop that acts out what your AI coding agents, Claude Code and Codex, are doing, live.">
+<link rel="icon" href="icon.png">
+<meta property="og:title" content="Agent Buddy for Mac">
+<meta property="og:description" content="A desk buddy that acts out what Claude Code and Codex are doing, live.">
+<meta property="og:image" content="https://shamim0902.github.io/agent-buddy/poses.png">
+<style>
+  :root {
+    --paper: #fdfaf3;
+    --paper-2: #f6efe0;
+    --ink: #24242a;
+    --ink-2: #5b5a63;
+    --line: #e6dcc6;
+    --rule: #dfe7f3;
+    --accent: #e8772e;
+    --accent-2: #c95e1a;
+    --blue: #2f62d8;
+    --card: #ffffff;
+    --code: #2a2a31;
+    --radius: 16px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #1b1a1f; --paper-2: #232229; --ink: #f1eee8; --ink-2: #b4b0a8;
+      --line: #36343c; --rule: #26262e; --card: #24232a; --code: #121216;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; color: var(--ink); background: var(--paper);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; height: auto; display: block; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+  /* top bar */
+  nav.top { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--paper) 88%, transparent);
+    backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  nav.top .wrap { display: flex; align-items: center; gap: 22px; height: 58px; }
+  nav.top .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--ink); }
+  nav.top .brand img { width: 30px; height: 30px; }
+  nav.top .links { margin-left: auto; display: flex; gap: 20px; font-size: 15px; }
+  nav.top .links a { color: var(--ink-2); }
+  @media (max-width: 720px) { nav.top .links a.hide-sm { display: none; } }
+
+  /* hero */
+  header.hero {
+    padding: 72px 0 48px;
+    background:
+      linear-gradient(90deg, transparent 63px, rgba(232,119,46,.22) 63px, rgba(232,119,46,.22) 65px, transparent 65px),
+      repeating-linear-gradient(var(--paper) 0 31px, var(--rule) 31px 32px);
+    border-bottom: 1px solid var(--line);
+  }
+  .hero-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 48px; align-items: center; }
+  @media (max-width: 860px) { .hero-grid { grid-template-columns: 1fr; } }
+  .hero .app-icon { width: 96px; height: 96px; margin-bottom: 18px; filter: drop-shadow(0 8px 18px rgba(0,0,0,.18)); }
+  h1 { font-size: clamp(36px, 5.4vw, 56px); line-height: 1.05; margin: 0 0 16px; letter-spacing: -0.02em; }
+  h1 .hl { color: var(--accent); }
+  .lede { font-size: 20px; color: var(--ink-2); margin: 0 0 28px; max-width: 34em; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px; padding: 14px 22px; border-radius: 12px;
+    font-weight: 650; font-size: 17px; border: 1px solid transparent; cursor: pointer;
+  }
+  .btn:hover { text-decoration: none; }
+  .btn.primary { background: var(--accent); color: #fff; box-shadow: 0 6px 18px rgba(232,119,46,.35); }
+  .btn.primary:hover { background: var(--accent-2); }
+  .btn.ghost { background: var(--card); color: var(--ink); border-color: var(--line); }
+  .btn svg { width: 20px; height: 20px; }
+  .meta { font-size: 14px; color: var(--ink-2); margin-top: 12px; }
+  .hero-shot { border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #cfcfcf;
+    box-shadow: 0 24px 60px rgba(0,0,0,.18); transform: rotate(1.2deg); }
+
+  section { padding: 64px 0; border-bottom: 1px solid var(--line); }
+  section:nth-of-type(even) { background: var(--paper-2); }
+  h2 { font-size: 32px; letter-spacing: -0.01em; margin: 0 0 10px; }
+  h3 { font-size: 20px; margin: 28px 0 8px; }
+  .sub { color: var(--ink-2); margin: 0 0 28px; max-width: 46em; }
+
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  @media (max-width: 860px) { .cards { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  .card .emoji { font-size: 28px; }
+  .card h3 { margin-top: 8px; }
+  .card p { margin: 0; color: var(--ink-2); font-size: 16px; }
+
+  /* steps */
+  ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; gap: 16px; }
+  ol.steps > li { counter-increment: s; position: relative; background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 20px 22px 20px 74px; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 20px; top: 18px; width: 36px; height: 36px;
+    border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; }
+  ol.steps h3 { margin: 4px 0 6px; }
+  ol.steps p { margin: 6px 0; color: var(--ink-2); }
+
+  .note { border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--card));
+    padding: 14px 18px; border-radius: 10px; margin: 14px 0; font-size: 16px; }
+  .note.blue { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 8%, var(--card)); }
+  kbd { font: 600 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); border: 1px solid var(--line);
+    border-bottom-width: 2px; border-radius: 6px; padding: 3px 6px; }
+  code { font: 14.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, var(--ink) 8%, transparent);
+    padding: 2px 6px; border-radius: 6px; }
+  pre { background: var(--code); color: #f4f1ea; padding: 16px 18px; border-radius: 12px; overflow-x: auto; position: relative; }
+  pre code { background: none; padding: 0; color: inherit; }
+  .copy { position: absolute; top: 10px; right: 10px; font: 600 12px -apple-system, sans-serif; color: #ddd;
+    background: #ffffff1a; border: 1px solid #ffffff2a; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); overflow: hidden; font-size: 16px; }
+  th, td { text-align: left; padding: 11px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: color-mix(in srgb, var(--ink) 5%, var(--card)); font-weight: 650; }
+  tr:last-child td { border-bottom: none; }
+
+  .gallery { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 860px) { .gallery { grid-template-columns: 1fr; } }
+  figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  figure img { background: #cfcfcf; }
+  figcaption { padding: 12px 16px; font-size: 15px; color: var(--ink-2); }
+  figure.wide { grid-column: 1 / -1; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+  ul.clean { padding-left: 20px; margin: 8px 0; }
+  ul.clean li { margin: 6px 0; }
+
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 10px 0; }
+  summary { cursor: pointer; font-weight: 650; }
+  details p, details ul { color: var(--ink-2); }
+
+  footer { padding: 40px 0 56px; color: var(--ink-2); font-size: 15px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; }
+</style>
+</head>
+<body>
+
+<nav class="top">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="icon.png" alt="">Agent Buddy</a>
+    <div class="links">
+      <a href="#install">Install</a>
+      <a href="#use">How to use</a>
+      <a class="hide-sm" href="#faq">FAQ</a>
+      <a href="https://github.com/shamim0902/agent-buddy">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <img class="app-icon" src="icon.png" alt="Agent Buddy icon">
+      <h1>Watch your AI agents <span class="hl">work</span>, right on your desktop.</h1>
+      <p class="lede">Agent Buddy is a little 3D cat (or stick figure) that sits on your Mac and acts out what
+        <b>Claude Code</b> and <b>Codex</b> are doing, live: typing while they code, reading with glasses,
+        hammering through builds, celebrating when they're done and dozing off when they're idle.</p>
+      <div class="cta">
+        <a class="btn primary" id="dl" href="https://github.com/shamim0902/agent-buddy/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          <span id="dl-label">Download for Mac</span>
+        </a>
+        <a class="btn ghost" href="https://github.com/shamim0902/agent-buddy">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+          View on GitHub
+        </a>
+      </div>
+      <div class="meta" id="dl-meta">Free · macOS 15 Sequoia or later · Apple silicon &amp; Intel</div>
+    </div>
+    <div class="hero-shot"><img src="multi-agents.png" alt="Three stick figures acting out three agent sessions" width="1000" height="620"></div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <h2>What it does</h2>
+    <p class="sub">No setup, no API keys, no accounts. Agent Buddy follows the session logs Claude Code and Codex already
+      write on your Mac and turns every step into a little animation.</p>
+    <div class="cards">
+      <div class="card"><div class="emoji">🐱</div><h3>Acts out every step</h3>
+        <p>17 moods: reading, researching, writing code, running commands, building &amp; testing, planning, calling a helper,
+          asking you a question, errors, done… and asleep.</p></div>
+      <div class="card"><div class="emoji">👯</div><h3>One buddy per session</h3>
+        <p>Each running Claude Code or Codex session gets its own character with a name tag, its project and what it's doing.
+          Double-click one to jump straight into that session.</p></div>
+      <div class="card"><div class="emoji">🔒</div><h3>Private by design</h3>
+        <p>Reads local log files only. Nothing is sent anywhere, nothing in Claude Code or Codex is changed, and there's no
+          tracking of any kind.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Install</h2>
+    <p class="sub">Takes about a minute. You need a Mac with <b>macOS 15 Sequoia or later</b>, and
+      <b>Claude Code</b> and/or <b>Codex</b> installed (the CLI or the desktop app).</p>
+    <ol class="steps">
+      <li>
+        <h3>Download the app</h3>
+        <p>Get <a id="dl-inline" href="https://github.com/shamim0902/agent-buddy/releases/latest"><b>AgentBuddy.dmg</b></a>
+          from the latest release (<span id="dl-inline-ver">latest version</span>). It's one universal file for Apple silicon and Intel Macs.</p>
+      </li>
+      <li>
+        <h3>Drag it into Applications</h3>
+        <p>Double-click the downloaded <code>AgentBuddy.dmg</code>. In the window that opens, drag <b>AgentBuddy</b> onto the
+          <b>Applications</b> folder. Then eject the disk image (right-click it on the desktop ▸ Eject).</p>
+      </li>
+      <li>
+        <h3>Open it the first time</h3>
+        <p>Open <b>Applications</b> and double-click <b>AgentBuddy</b>.</p>
+        <div class="note">
+          <b>If macOS says "Apple could not verify AgentBuddy is free of malware"</b>: this happens with apps from outside the
+          App Store that aren't notarized by Apple yet. To open it anyway:
+          <ul class="clean">
+            <li>Click <b>Done</b>, then open <b>System Settings ▸ Privacy &amp; Security</b>, scroll down and click
+              <b>Open Anyway</b> next to AgentBuddy, then confirm with your password or Touch ID.</li>
+            <li>If it says the app <b>"is damaged and can't be opened"</b>, or you prefer Terminal, run this once, then open it again:
+              <code>xattr -dr com.apple.quarantine /Applications/AgentBuddy.app</code></li>
+          </ul>
+          You only need to do this once.
+        </div>
+      </li>
+      <li>
+        <h3>Find it in the menu bar</h3>
+        <p>Agent Buddy has no Dock icon. It lives in the <b>menu bar</b> (top right) and the buddy appears in the
+          <b>bottom-right corner</b> of your screen. If nothing is running it'll be asleep: that's expected.</p>
+      </li>
+      <li>
+        <h3>Start it with your Mac (optional)</h3>
+        <p>Click the menu bar icon ▸ <b>Launch at Login</b>, or right-click the buddy ▸ <b>Launch at Login</b>.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section id="setup">
+  <div class="wrap">
+    <h2>Setup: connect your agents</h2>
+    <p class="sub">There's nothing to configure in Agent Buddy itself. It wakes up as soon as an agent starts working.</p>
+    <div class="two">
+      <div>
+        <h3>Claude Code</h3>
+        <p>Works with Claude Code in the terminal, in your editor and in the Claude desktop app. Install it if you haven't:</p>
+        <pre><button class="copy">Copy</button><code>npm install -g @anthropic-ai/claude-code</code></pre>
+        <p>Run <code>claude</code> in any project and give it a task. Agent Buddy reads <code>~/.claude/projects/</code>.</p>
+      </div>
+      <div>
+        <h3>Codex</h3>
+        <p>Works with the Codex CLI and the ChatGPT / Codex app. Install the CLI if you haven't:</p>
+        <pre><button class="copy">Copy</button><code>npm install -g @openai/codex</code></pre>
+        <p>Run <code>codex</code> in any project and give it a task. Agent Buddy reads <code>~/.codex/sessions/</code>.</p>
+      </div>
+    </div>
+    <div class="note blue"><b>Quick check:</b> send any agent a message. Within a second the buddy catches a letter with
+      your message on it ("On it!"), then starts acting out each step.</div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="wrap">
+    <h2>How to use it</h2>
+    <p class="sub">Leave it in a corner of your screen and glance at it: you'll always know whether your agents are working,
+      stuck on a question, or done.</p>
+
+    <h3>What the buddy is telling you</h3>
+    <table>
+      <tr><th>You see</th><th>The agent is…</th></tr>
+      <tr><td>✉️ Catches a letter, salutes "On it!"</td><td>Got your new message</td></tr>
+      <tr><td>💭 Thinking bubble, pacing</td><td>Thinking about the next step</td></tr>
+      <tr><td>👓 Glasses on, reading</td><td>Reading or searching files</td></tr>
+      <tr><td>🔎 Magnifying glass, globe</td><td>Searching the web</td></tr>
+      <tr><td>⌨️ Typing on its laptop</td><td>Writing or editing code</td></tr>
+      <tr><td>🏃 Running / terminal</td><td>Running a command</td></tr>
+      <tr><td>🔨 Hard hat and hammer</td><td>Building or running tests</td></tr>
+      <tr><td>📋 Clipboard</td><td>Planning / updating its task list</td></tr>
+      <tr><td>🐾 A little helper appears</td><td>Started a sub-agent</td></tr>
+      <tr><td>✋ Hand up, knocks on your screen</td><td><b>Needs your answer</b>: go check!</td></tr>
+      <tr><td>💥 Falls over, × eyes</td><td>A step failed</td></tr>
+      <tr><td>🎉 Confetti, backflip</td><td><b>Done</b>, then a coffee break</td></tr>
+      <tr><td>😴 Asleep</td><td>Nothing has happened for a few minutes</td></tr>
+    </table>
+
+    <h3>Mouse</h3>
+    <div class="two">
+      <ul class="clean">
+        <li><b>Hover</b>: it turns to look at your cursor and waves.</li>
+        <li><b>Click</b>: poke it (it falls over, bounces or spins).</li>
+        <li><b>Double-click</b> a character or its bubble: open <b>that exact session</b> in the Claude app or the Codex app.</li>
+      </ul>
+      <ul class="clean">
+        <li><b>Drag</b>: move it anywhere; the spot is remembered.</li>
+        <li><b>Hover a bubble ▸ ×</b>: close that character (it comes back if the session gets busy again).</li>
+        <li><b>Right-click</b>: the full menu (below).</li>
+      </ul>
+    </div>
+
+    <h3>Several agents at once</h3>
+    <p>Each session gets its own character (up to 4): "Claude", "Claude 2", "Codex"… When sessions finish, they fold into a
+      <b>🗂 +N</b> chip so only working agents stay on stage. Hover the chip to see who's tucked away, click it to show everyone.
+      Turn this off with right-click ▸ <b>Compact When All Done</b>.</p>
+
+    <h3>Settings (menu bar icon or right-click)</h3>
+    <table>
+      <tr><th>Setting</th><th>Options</th></tr>
+      <tr><td>Avatar</td><td>3D Cat (default), Flat Cat, Stick Figure, Robot</td></tr>
+      <tr><td>Size</td><td>Small, Medium (default), Large</td></tr>
+      <tr><td>Cat Color</td><td>Orange, Gray, Black, Cream</td></tr>
+      <tr><td>Sounds</td><td>Off, Key Moments (default), Every Action, plus Volume. Sounds are synthesized; coffee breaks are quiet.</td></tr>
+      <tr><td>Launch at Login</td><td>Start Agent Buddy when you log in</td></tr>
+      <tr><td>Show / Hide Buddy</td><td><kbd>⌘</kbd> <kbd>B</kbd> from the menu bar menu</td></tr>
+      <tr><td>Play All Animations</td><td>A demo of every pose; <b>Back to Live</b> returns to your agents</td></tr>
+      <tr><td>Stick Shows</td><td>Fights, ping-pong, a karaoke duet, escaping the paper…</td></tr>
+      <tr><td>Open apps &amp; folders</td><td>Right-click: open Claude, ChatGPT / Codex, or the agent's project in Finder, VS Code, Cursor, Terminal, iTerm or Warp</td></tr>
+    </table>
+  </div>
+</section>
+
+<section id="gallery">
+  <div class="wrap">
+    <h2>Gallery</h2>
+    <p class="sub">Four avatars, dozens of animations.</p>
+    <div class="gallery">
+      <figure class="wide"><img src="poses.png" alt="All poses of the 3D cat" loading="lazy" width="1500" height="900">
+        <figcaption>The 3D cat: every pose, from reading with glasses to confetti.</figcaption></figure>
+      <figure><img src="stick-poses.png" alt="Stick figure poses" loading="lazy" width="1500" height="900">
+        <figcaption>The stick figure, on a notebook page.</figcaption></figure>
+      <figure><img src="stick-new-message.png" alt="A new message arrives as a letter" loading="lazy" width="1300" height="681">
+        <figcaption>New message: it catches a letter and reads your actual message.</figcaption></figure>
+      <figure class="wide"><img src="stick-shows.png" alt="Stick figure shows" loading="lazy" width="1900" height="746">
+        <figcaption>Shows on coffee breaks: it draws a friend to fight, plays ping-pong, sings, or escapes the paper.</figcaption></figure>
+      <figure><img src="compact.png" alt="Compact mode" loading="lazy" width="1000" height="620">
+        <figcaption>Finished sessions fold into a chip.</figcaption></figure>
+      <figure><img src="duo.png" alt="Claude and Codex side by side" loading="lazy" width="1000" height="620">
+        <figcaption>Claude and Codex, side by side.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>FAQ &amp; troubleshooting</h2>
+    <details><summary>The buddy is asleep even though my agent is working.</summary>
+      <p>It reacts to new steps in the logs, so it wakes up on the agent's next step. If it still sleeps, check that the agent runs
+        as your user on this Mac (logs in <code>~/.claude/projects/</code> or <code>~/.codex/sessions/</code>). Remote or cloud
+        sessions don't write local logs. Menu bar ▸ <b>Back to Live</b> also ends a demo that may still be playing.</p></details>
+    <details><summary>I don't see the buddy at all.</summary>
+      <p>Click the menu bar icon ▸ <b>Show / Hide Buddy</b>, or <b>Move Buddy to Corner</b> if it was dragged off-screen
+        (for example after unplugging a display).</p></details>
+    <details><summary>Does it send my code or messages anywhere?</summary>
+      <p>No. It only reads the local log files to know which step is happening, and shows the first words of your message in the
+        bubble. It makes no network requests.</p></details>
+    <details><summary>Does it slow my Mac down?</summary>
+      <p>No. It only checks logs that changed in the last few minutes, and slows its animation down while sleeping.</p></details>
+    <details><summary>Does it work with Cursor, Copilot or other agents?</summary>
+      <p>Not yet: Claude Code and Codex only.</p></details>
+    <details><summary>How do I update?</summary>
+      <p>Download the latest DMG from this page and drag it into Applications again, replacing the old copy. Your settings are kept.</p></details>
+    <details><summary>How do I uninstall?</summary>
+      <p>Menu bar icon ▸ <b>Quit Agent Buddy</b>, turn off <b>Launch at Login</b> first if you turned it on, then drag
+        <code>/Applications/AgentBuddy.app</code> to the Trash. To also remove its settings:</p>
+      <pre><button class="copy">Copy</button><code>defaults delete com.hshamim.agentbuddy</code></pre></details>
+    <details><summary>Can I build it myself?</summary>
+      <p>Yes: it's open source. With Xcode 16 or later:</p>
+      <pre><button class="copy">Copy</button><code>git clone https://github.com/shamim0902/agent-buddy.git
+cd agent-buddy
+xcodebuild -project AgentBuddy.xcodeproj -scheme AgentBuddy -derivedDataPath build build
+open build/Build/Products/Debug/AgentBuddy.app</code></pre></details>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Agent Buddy · made by <a href="https://github.com/shamim0902">@shamim0902</a></span>
+    <span><a href="https://github.com/shamim0902/agent-buddy">Source on GitHub</a> ·
+      <a href="https://github.com/shamim0902/agent-buddy/releases">All releases</a> ·
+      <a href="https://github.com/shamim0902/agent-buddy/issues">Report a problem</a></span>
+  </div>
+</footer>
+
+<script>
+  // Point the download buttons at the latest release's DMG, and show its version and size.
+  fetch("https://api.github.com/repos/shamim0902/agent-buddy/releases/latest")
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(rel => {
+      const dmg = (rel.assets || []).find(a => a.name.endsWith(".dmg"));
+      if (!dmg) return;
+      const ver = rel.tag_name.replace(/^v/, "");
+      const mb = (dmg.size / 1048576).toFixed(1);
+      const date = new Date(rel.published_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+      for (const id of ["dl", "dl-inline"]) document.getElementById(id).href = dmg.browser_download_url;
+      document.getElementById("dl-label").textContent = "Download v" + ver + " for Mac";
+      document.getElementById("dl-inline-ver").textContent = "v" + ver + ", " + mb + " MB";
+      document.getElementById("dl-meta").textContent =
+        "Free · v" + ver + " · " + mb + " MB · released " + date + " · macOS 15 or later · Apple silicon & Intel";
+    })
+    .catch(() => {});
+  // Copy buttons on code blocks.
+  document.querySelectorAll("pre .copy").forEach(b => b.addEventListener("click", () => {
+    navigator.clipboard.writeText(b.nextElementSibling.textContent).then(() => {
+      b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1400);
+    });
+  }));
+</script>
+</body>
+</html>

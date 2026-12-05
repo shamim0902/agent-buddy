@@ -1,5 +1,7 @@
 # Agent Buddy
 
+**[Website, download and setup guide → shamim0902.github.io/agent-buddy](https://shamim0902.github.io/agent-buddy/)** · [Download the latest DMG](https://github.com/shamim0902/agent-buddy/releases/latest/download/AgentBuddy.dmg)
+
 A little **3D cat** that sits at its desk on your Mac desktop and acts out what your AI coding agents are doing, live: **Claude Code** and **Codex**.
 It types on its laptop, puts on glasses to read, grabs a magnifying glass to research, wears a hard hat for builds,
 sips coffee between tasks, celebrates with confetti when it's done, and falls asleep when nothing is happening.
@@ -95,14 +97,14 @@ Agent Buddy follows those files (read-only) and maps each step to an activity. F
 No Claude Code or Codex settings are changed, and nothing leaves your Mac.
 
 ## Install
-1. Download `AgentBuddy-<version>.dmg` from the Releases page.
+1. Download [`AgentBuddy.dmg`](https://github.com/shamim0902/agent-buddy/releases/latest/download/AgentBuddy.dmg) from the latest release.
 2. Open it and drag **AgentBuddy** onto **Applications**.
 3. Open it from Applications. It lives in the menu bar (no Dock icon); the buddy appears in the bottom-right corner.
 4. Optional: menu bar ▸ **Launch at Login**.
 
 Needs macOS 15 or later (Apple silicon or Intel) and Claude Code and/or Codex on the same Mac.
-If macOS says it "can't verify" the app (a build that isn't notarized), right-click it ▸ **Open** once, or
-System Settings ▸ Privacy & Security ▸ **Open Anyway**.
+If macOS says it "could not verify" the app (a build that isn't notarized yet), open System Settings ▸ Privacy & Security
+and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/AgentBuddy.app` once.
 
 ## Use
 - Drag the buddy anywhere; its position is remembered.
@@ -143,7 +145,10 @@ One-time setup for a release other Macs open without warnings:
    `xcrun notarytool store-credentials agentbuddy --apple-id <your Apple ID> --team-id <TEAM ID>`
 3. Release with `NOTARY_PROFILE=agentbuddy scripts/release.sh 1.1`: it notarizes and staples the DMG.
 
-Then upload the DMG to a GitHub Release (`gh release create v1.1 dist/AgentBuddy-1.1.dmg`) on a public repo, or to your own site.
+Then publish it: `gh release create v1.1 dist/AgentBuddy.dmg --title "Agent Buddy 1.1"`. The website's download button
+always points at the newest release's DMG.
+
+The website is `docs/index.html`, served by GitHub Pages from the `docs/` folder on `main`.
 
 ## Code
 - `Activity.swift`: activities, colours, and the tool/command → activity mapping for Claude and Codex

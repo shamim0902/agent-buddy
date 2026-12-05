@@ -58,5 +58,7 @@ else
   echo "ℹ Not notarized (set NOTARY_PROFILE to notarize)."
 fi
 
+# a fixed name too, so ".../releases/latest/download/AgentBuddy.dmg" always works
+cp "$DMG" "$DIST/$APP_NAME.dmg"
 shasum -a 256 "$DMG"
 echo "✓ Done: $DMG"
