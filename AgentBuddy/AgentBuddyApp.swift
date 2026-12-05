@@ -78,6 +78,7 @@ struct MenuContent: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let watcher = SessionWatcher()
+    let interaction = Interaction()
     let sounds = SoundEngine()
     private var panel: NSPanel?
     private var bag = Set<AnyCancellable>()
@@ -161,6 +162,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.watcher.refreshAfterWake() }
         }
+        if args.contains("--print-menu") { // developer self-test: avatar hit-testing + right-click menu
+            let delay = Double(ProcessInfo.processInfo.environment["PRINT_MENU_DELAY"] ?? "") ?? 2
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
+                print("avatar frames:", interaction.frames.mapValues { NSStringFromRect($0) })
+                if let f = interaction.frames.values.first {
+                    let center = CGPoint(x: f.midX, y: f.midY)
+                    print("agent at avatar center:", interaction.agent(at: center)?.name ?? "none")
+                    print("agent at top-left corner:", interaction.agent(at: CGPoint(x: 2, y: 2))?.name ?? "none")
+                    func dump(_ m: NSMenu, _ indent: String) {
+                        for item in m.items {
+                            print(indent + (item.isSeparatorItem ? "----" : item.title) + (item.state == .on ? "  ✓" : ""))
+                            if let sub = item.submenu, indent.isEmpty { dump(sub, indent + "    ") }
+                        }
+                    }
+                    dump(contextMenu(at: center), "")
+                }
+                NSApp.terminate(nil)
+            }
+        }
         if args.contains("--demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.watcher.playDemo() }
         }
@@ -174,11 +194,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.hasShadow = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false   // dragging is handled by the view (so clicks work too)
+        panel.acceptsMouseMovedEvents = true
         panel.hidesOnDeactivate = false
 
-        let host = DraggableHostingView(rootView: BuddyView(watcher: watcher))
+        let host = DraggableHostingView(rootView: BuddyView(watcher: watcher, interaction: interaction))
         host.frame = NSRect(origin: .zero, size: size)
+        host.onHover = { [weak self] p in self?.interaction.hover(p) }
+        host.onClick = { [weak self] p, count in self?.handleClick(at: p, count: count) }
+        host.onRightClick = { [weak self] p in self?.contextMenu(at: p) }
         panel.contentView = host
 
         if panel.setFrameUsingName("AgentBuddyPanel") {
@@ -293,13 +317,153 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.orderFrontRegardless()
     }
 
+    // MARK: - Mouse
+
+    /// Click pokes the avatar (it reacts); double-click opens that agent's app.
+    private func handleClick(at p: CGPoint, count: Int) {
+        guard let agent = interaction.poke(p) else { return }
+        if count >= 2 {
+            AppLauncher.open(AppLauncher.app(for: agent))
+            return
+        }
+        guard soundMode != .off else { return }
+        switch UserDefaults.standard.string(forKey: "avatarStyle") ?? AvatarKind.cat3d.rawValue {
+        case AvatarKind.stick.rawValue: sounds.play([.bonk, .bloop, .whoosh][Int(Date().timeIntervalSince1970 * 10) % 3])
+        case AvatarKind.robot.rawValue: sounds.play(.pipPip)
+        default: sounds.play(.mew)
+        }
+    }
+
+    /// Right-click menu: open apps, open the agent's project, and the buddy's own settings.
+    private func contextMenu(at p: CGPoint) -> NSMenu {
+        let menu = NSMenu()
+        let agent = interaction.agent(at: p) ?? watcher.lead
+        let state = watcher.agents[agent] ?? AgentState()
+        menu.addHeader("\(agent.name) · \(state.activity.title)")
+
+        // apps
+        var apps: [AppLauncher.App] = [AppLauncher.claude]
+        if AppLauncher.url(AppLauncher.chatGPT) == AppLauncher.url(AppLauncher.codex) {
+            apps.append(AppLauncher.App(title: "ChatGPT / Codex", ids: AppLauncher.codex.ids, symbol: AppLauncher.chatGPT.symbol))
+        } else {
+            apps += [AppLauncher.chatGPT, AppLauncher.codex]
+        }
+        for app in apps where AppLauncher.isInstalled(app) {
+            menu.addItem(ActionItem("Open \(app.title)", symbol: app.symbol) { AppLauncher.open(app) })
+        }
+
+        // the agent's project folder
+        if !state.cwd.isEmpty {
+            let folder = URL(fileURLWithPath: state.cwd, isDirectory: true)
+            menu.addItem(.separator())
+            menu.addHeader("Project: \(folder.lastPathComponent)")
+            menu.addItem(ActionItem("Show in Finder", symbol: "folder") { NSWorkspace.shared.open(folder) })
+            for app in AppLauncher.editors + AppLauncher.terminals where AppLauncher.isInstalled(app) {
+                menu.addItem(ActionItem("Open in \(app.title)", symbol: app.symbol) { AppLauncher.open(folder, with: app) })
+            }
+            menu.addItem(ActionItem("Copy Path", symbol: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(folder.path, forType: .string)
+            })
+        }
+
+        // the buddy itself
+        menu.addItem(.separator())
+        let defaults = UserDefaults.standard
+        if watcher.isPreviewing {
+            menu.addItem(ActionItem("Back to Live", symbol: "dot.radiowaves.left.and.right") { [weak self] in self?.watcher.backToLive() })
+        }
+        menu.addItem(ActionItem("Play All Animations", symbol: "play.fill") { [weak self] in self?.watcher.playDemo() })
+        menu.addSubmenu("Stick Shows", symbol: "figure.martial.arts") { sub in
+            for show in Gag.shows {
+                sub.addItem(ActionItem(show.showTitle) { [weak self] in
+                    defaults.set(AvatarKind.stick.rawValue, forKey: "avatarStyle")
+                    self?.watcher.showPose(.idle)
+                    StickAnimator.request = show
+                })
+            }
+        }
+        menu.addSubmenu("Show Pose", symbol: "figure.wave") { sub in
+            for a in Activity.allCases {
+                sub.addItem(ActionItem(a.title, symbol: a.symbol) { [weak self] in self?.watcher.showPose(a) })
+            }
+        }
+        let avatar = defaults.string(forKey: "avatarStyle") ?? AvatarKind.cat3d.rawValue
+        menu.addSubmenu("Avatar", symbol: "person.crop.circle") { sub in
+            for k in AvatarKind.allCases {
+                sub.addItem(ActionItem(k.title, checked: k.rawValue == avatar) { defaults.set(k.rawValue, forKey: "avatarStyle") })
+            }
+        }
+        let coat = defaults.string(forKey: "catColor") ?? CatColor.orange.rawValue
+        menu.addSubmenu("Cat Color", symbol: "paintpalette") { sub in
+            for c in CatColor.allCases {
+                sub.addItem(ActionItem(c.title, checked: c.rawValue == coat) { defaults.set(c.rawValue, forKey: "catColor") })
+            }
+        }
+        let mode = soundMode
+        menu.addSubmenu("Sounds", symbol: "speaker.wave.2") { sub in
+            for m in SoundEngine.Mode.allCases {
+                sub.addItem(ActionItem(m.title, checked: m == mode) { defaults.set(m.rawValue, forKey: "soundMode") })
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("Move to Corner", symbol: "arrow.down.right.square") { [weak self] in self?.resetPosition() })
+        menu.addItem(ActionItem("Hide Buddy", symbol: "eye.slash") { [weak self] in self?.toggleBuddy() })
+        menu.addItem(ActionItem("Quit Agent Buddy", symbol: "power") { NSApp.terminate(nil) })
+        return menu
+    }
+
     private func place(_ panel: NSPanel) {
         guard let screen = NSScreen.main?.visibleFrame else { return }
         panel.setFrameOrigin(NSPoint(x: screen.maxX - panel.frame.width - 20, y: screen.minY + 20))
     }
 }
 
-/// Lets you drag the buddy anywhere by grabbing it.
+/// Hosts the buddy: drag to move the window, click / double-click / right-click / hover to interact.
 final class DraggableHostingView<Content: View>: NSHostingView<Content> {
-    override var mouseDownCanMoveWindow: Bool { true }
+    var onHover: ((CGPoint?) -> Void)?
+    var onClick: ((CGPoint, Int) -> Void)?
+    var onRightClick: ((CGPoint) -> NSMenu?)?
+    private var tracking: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    /// Event location in top-left-origin view coordinates (matches SwiftUI).
+    private func point(_ e: NSEvent) -> CGPoint {
+        let p = convert(e.locationInWindow, from: nil)
+        return CGPoint(x: p.x, y: isFlipped ? p.y : bounds.height - p.y)
+    }
+
+    override func mouseMoved(with e: NSEvent) { onHover?(point(e)) }
+    override func mouseExited(with e: NSEvent) { onHover?(nil) }
+
+    override func mouseDown(with e: NSEvent) {
+        guard let window else { return }
+        let start = NSEvent.mouseLocation, origin = window.frame.origin
+        var dragged = false
+        // follow the mouse until it's released: a drag moves the window, otherwise it's a click
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
+            let now = NSEvent.mouseLocation
+            let dx = now.x - start.x, dy = now.y - start.y
+            if dragged || hypot(dx, dy) > 3 {
+                dragged = true
+                window.setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy))
+            }
+        }
+        if !dragged { onClick?(point(e), e.clickCount) }
+    }
+
+    override func rightMouseDown(with e: NSEvent) {
+        guard let menu = onRightClick?(point(e)) else { return }
+        NSMenu.popUpContextMenu(menu, with: e, for: self)
+    }
 }
