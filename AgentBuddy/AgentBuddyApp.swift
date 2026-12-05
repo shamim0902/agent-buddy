@@ -418,17 +418,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Developer helper: `AgentBuddy --render-clip <script.json> <folder>` films the stick figure and its bubble
     /// frame by frame (transparent PNGs) following a script: {"fps":30,"scale":4,"duration":10,
     /// "events":[{"t":0,"activity":"sleeping","detail":"…","project":"…","gag":"sleep","message":"…","bubble":true}]}.
+    /// Optional: "hour" pins sun or moon; an event's "at" jumps into its gag at that second; "avatar", "bare".
     @MainActor private func renderClip(script: URL, to folder: URL) {
         struct Event: Decodable {
             let t: Double; let activity: String
             var detail: String?; var project: String?; var gag: String?; var message: String?; var bubble: Bool?; var fur: String?
             var avatar: String?; var bare: Bool?
+            var at: Double?    // jump into the gag at this many seconds (for cutting to the middle of a long show)
         }
-        struct Script: Decodable { var fps: Double?; var scale: CGFloat?; var preroll: Double?; let duration: Double; let events: [Event] }
+        struct Script: Decodable { var fps: Double?; var scale: CGFloat?; var preroll: Double?; var hour: Int?; let duration: Double; let events: [Event] }
         guard let data = try? Data(contentsOf: script), let s = try? JSONDecoder().decode(Script.self, from: data) else {
             print("can't read the clip script"); return
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        StickScene.hourOverride = s.hour
         let fps = s.fps ?? 30, events = s.events.sorted { $0.t < $1.t }
         let animator = StickAnimator()
         let cat3d = Cat3DController()
@@ -453,9 +456,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let fur = CatColor(rawValue: e.fur ?? "") ?? .orange
                 switch AvatarKind(rawValue: e.avatar ?? "") ?? .stick {
                 case .stick:
+                    if let at = e.at, let g = e.gag.flatMap(Gag.init(rawValue:)) {
+                        // a fresh animator per frame: the pose is exactly the gag's pose at that moment
+                        StickScene(activity: activity, t: at + (t - e.t), fur: fur, forcedGag: g, message: e.message ?? "", bare: e.bare ?? false)
+                            .frame(width: StickScene.canvas.width, height: StickScene.canvas.height)
+                            .offset(y: 80)
+                    } else {
                     StickScene(activity: activity, t: 1000 + t, fur: fur, message: e.message ?? "", driver: animator, bare: e.bare ?? false)
                         .frame(width: StickScene.canvas.width, height: StickScene.canvas.height)
                         .offset(y: 80)
+                    }
                 case .cat3d:
                     let _ = { cat3d.fur = fur; cat3d.activity = activity }()
                     Image(nsImage: cat3d.snapshot(size: CGSize(width: 480, height: 380), t: 1000 + t)).resizable()

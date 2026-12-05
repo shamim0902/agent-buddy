@@ -209,6 +209,8 @@ struct StickScene: View {
     var driver: StickAnimator? = nil
     /// Clip rendering: only the figure, its props and effects (no paper, no scenery).
     var bare = false
+    /// Clip rendering: pin the hour (sun or moon on the page) instead of using the real clock.
+    static var hourOverride: Int?
     @State private var ownAnimator = StickAnimator()
     private var animator: StickAnimator { driver ?? ownAnimator }
 
@@ -323,7 +325,7 @@ struct StickScene: View {
             ctx.stroke(Path(ellipseIn: CGRect(x: x - 3, y: 13, width: 6, height: 6)), with: .color(Color(white: 0.6)), lineWidth: 1)
         }
         // sun by day, moon and stars by night (your real clock)
-        let hour = Calendar.current.component(.hour, from: Date())
+        let hour = Self.hourOverride ?? Calendar.current.component(.hour, from: Date())
         let c = CGPoint(x: 198, y: 44)
         if (6..<18).contains(hour) {
             let sun = Color(red: 0.98, green: 0.7, blue: 0.2)
