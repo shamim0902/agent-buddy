@@ -51,8 +51,9 @@ helper for sub-agents. A session leaves the stage after 10 quiet minutes. Backgr
   (`claude://code/continue?session=…`), Codex threads in the ChatGPT / Codex app (`codex://threads/…`).
 - Bubbles show the **session's title** (from Claude's own session list) when there is one.
 - Hover a character to get a **×** on its bubble: click it to close that character (it comes back if the session gets busy again).
-- **Compact when all done:** when every session is resting they fold into one character with a **🗂 +N** chip.
-  Hover the chip to see who's tucked away, click it to show everyone ("collapse" folds them again).
+- **Only working sessions are on stage:** sessions that are resting fold into a **🗂 +N** chip on the first character
+  (a session that just finished stays a few seconds to celebrate). If nothing is working, the most recent session stays.
+  Hover the chip to see who's tucked away, click it to show everyone (it stays that way until you click "collapse").
   Right-click ▸ **Sessions** lists them all to jump straight in; turn compacting off with **Compact When All Done**.
 
 ![Compact: one character, the rest tucked behind a chip](docs/compact.png)
