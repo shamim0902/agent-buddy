@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum AvatarKind: String, CaseIterable, Identifiable {
-    case cat3d, cat, robot
+    case cat3d, cat, stick, robot
     var id: String { rawValue }
     var title: String {
         switch self {
         case .cat3d: "3D Cat"
         case .cat: "Flat Cat"
+        case .stick: "Stick Figure"
         case .robot: "Robot"
         }
     }
@@ -23,6 +24,7 @@ struct AvatarView: View {
         switch kind {
         case .cat3d: Cat3DView(activity: activity, fur: fur, timeOffset: t - Date().timeIntervalSinceReferenceDate)
         case .cat: CatScene(activity: activity, t: t, fur: fur)
+        case .stick: StickScene(activity: activity, t: t, fur: fur)
         case .robot: Robot(activity: activity, t: t, scale: 1).frame(width: 240, height: 190)
         }
     }
