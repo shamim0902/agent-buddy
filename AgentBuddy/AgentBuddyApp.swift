@@ -132,6 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if let i = args.firstIndex(of: "--render-gags"), i + 1 < args.count {
+            renderGags(to: URL(fileURLWithPath: args[i + 1]))
+            NSApp.terminate(nil)
+            return
+        }
         if let i = args.firstIndex(of: "--render-previews"), i + 1 < args.count {
             renderPreviews(to: URL(fileURLWithPath: args[i + 1]))
             NSApp.terminate(nil)
@@ -176,6 +181,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.setFrameAutosaveName("AgentBuddyPanel")
         panel.orderFrontRegardless()
         self.panel = panel
+    }
+
+    /// Developer helper: one picture per stick-figure gag, at a moment that shows it well.
+    @MainActor private func renderGags(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for gag in Gag.allCases {
+            let activity = Activity.allCases.first { Gag.options(for: $0).contains(gag) } ?? .working
+            let view = VStack(spacing: 2) {
+                Text(gag.rawValue).font(.system(size: 12, weight: .bold, design: .rounded))
+                StickScene(activity: activity, t: gag.previewMoment, forcedGag: gag).frame(width: 240, height: 190)
+            }
+            .frame(width: 250, height: 215)
+            .background(Color(white: 0.85))
+            let r = ImageRenderer(content: view)
+            r.scale = 2
+            if let img = r.nsImage, let tiff = img.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: folder.appendingPathComponent("\(gag.rawValue).png"))
+            }
+        }
     }
 
     @MainActor private func renderPreviews(to folder: URL) {
