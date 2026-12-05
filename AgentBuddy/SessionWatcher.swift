@@ -22,6 +22,7 @@ struct AgentState: Equatable {
     var detail = "Waiting for a task…"
     var project = ""
     var cwd = ""                        // full path of the project folder
+    var message = ""                    // start of the newest message you sent
     var since = Date()                  // when `activity` started
     var lastEvent = Date.distantPast    // last real event from the logs
     var helperActivity: Activity?       // a sub-agent's activity, shown as a helper kitten
@@ -226,13 +227,20 @@ final class SessionWatcher: ObservableObject {
                 }
             }
         } else { // user
-            if message["content"] is String {
-                emit(.listening, "Reading your message")
+            if let text = message["content"] as? String {
+                guard (obj["isMeta"] as? Bool) != true else { return }
+                let snippet = Self.snippet(text)
+                self.emit(.claude, .listening, snippet.isEmpty ? "Reading your message" : "“\(Self.short(snippet, 38))”",
+                          project: cwd, isSubagent: isSubagent, message: snippet)
             } else if let blocks = message["content"] as? [[String: Any]] {
                 if blocks.contains(where: { $0["type"] as? String == "tool_result" && ($0["is_error"] as? Bool) == true }) {
                     emit(.oops, "That didn't work — trying again")
                 } else if blocks.contains(where: { $0["type"] as? String == "text" }) {
-                    emit(.listening, "Reading your message")
+                    guard (obj["isMeta"] as? Bool) != true else { return }
+                    let text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: " ")
+                    let snippet = Self.snippet(text)
+                    self.emit(.claude, .listening, snippet.isEmpty ? "Reading your message" : "“\(Self.short(snippet, 38))”",
+                              project: cwd, isSubagent: isSubagent, message: snippet)
                 }
             }
         }
@@ -251,6 +259,12 @@ final class SessionWatcher: ObservableObject {
         switch (obj["type"] as? String, ptype) {
         case ("event_msg", "task_started"):
             emit(.listening, "Got a new task")
+        case ("event_msg", "item_completed"):
+            guard let item = payload["item"] as? [String: Any], item["type"] as? String == "UserMessage" else { break }
+            let text = (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
+            let snippet = Self.snippet(text)
+            guard !snippet.isEmpty else { break }
+            self.emit(.codex, .listening, "“\(Self.short(snippet, 38))”", project: project, isSubagent: false, message: snippet)
         case ("event_msg", "task_complete"):
             emit(.done, "Finished — your turn")
         case ("response_item", "reasoning"):
@@ -269,9 +283,23 @@ final class SessionWatcher: ObservableObject {
         }
     }
 
+    /// The readable start of a message: skips tag lines like <command-name>, squeezes whitespace.
+    static func snippet(_ text: String) -> String {
+        let lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("<") && !$0.hasPrefix("[") }
+        let joined = lines.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return short(joined, 120)
+    }
+
+    static func short(_ s: String, _ n: Int) -> String {
+        s.count > n ? String(s.prefix(n - 1)).trimmingCharacters(in: .whitespaces) + "…" : s
+    }
+
     // MARK: - Publishing (main thread)
 
-    private func emit(_ agent: AgentKind, _ activity: Activity, _ detail: String, project: String?, isSubagent: Bool) {
+    private func emit(_ agent: AgentKind, _ activity: Activity, _ detail: String, project: String?, isSubagent: Bool,
+                      message: String? = nil) {
         DispatchQueue.main.async {
             // real work always wins: a live event ends the demo / pose preview
             if self.isPreviewing { self.stopPreview() }
@@ -289,6 +317,7 @@ final class SessionWatcher: ObservableObject {
                     log.notice("\(agent.rawValue, privacy: .public) activity=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
                 }
                 if activity != s.activity { s.since = now }
+                if let message, !message.isEmpty { s.message = message }
                 s.activity = activity
                 s.detail = detail
                 if let project, !project.isEmpty {
