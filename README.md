@@ -94,8 +94,19 @@ Agent Buddy follows those files (read-only) and maps each step to an activity. F
 
 No Claude Code or Codex settings are changed, and nothing leaves your Mac.
 
+## Install
+1. Download `AgentBuddy-<version>.dmg` from the Releases page.
+2. Open it and drag **AgentBuddy** onto **Applications**.
+3. Open it from Applications. It lives in the menu bar (no Dock icon); the buddy appears in the bottom-right corner.
+4. Optional: menu bar ▸ **Launch at Login**.
+
+Needs macOS 15 or later (Apple silicon or Intel) and Claude Code and/or Codex on the same Mac.
+If macOS says it "can't verify" the app (a build that isn't notarized), right-click it ▸ **Open** once, or
+System Settings ▸ Privacy & Security ▸ **Open Anyway**.
+
 ## Use
-- Drag the robot anywhere; its position is remembered.
+- Drag the buddy anywhere; its position is remembered.
+- **Launch at Login:** from the right-click or menu-bar menu.
 - **Size:** Small, Medium (default) or Large, from the right-click or menu-bar menu.
 - Menu bar icon: shows the current activity, **Show / Hide Buddy** (⌘B), **Move Buddy to Corner**, **Avatar** (Cat / Robot), **Cat Color**, **Quit**.
 - **See every animation:** menu bar ▸ **▶ Play All Animations** (about 4 s per pose), or **Show Pose ▸** to pick one. **● Back to Live** returns to following Claude (any real agent activity also ends the demo right away). You can also launch with `--demo`.
@@ -112,7 +123,27 @@ xcodebuild -project AgentBuddy.xcodeproj -scheme AgentBuddy -derivedDataPath bui
 open build/Build/Products/Debug/AgentBuddy.app
 ```
 
-Developer helper: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <folder>` saves a PNG of every pose.
+Developer helpers: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <folder>` saves a PNG of every pose;
+`--render-icon <file.png>` draws the 1024 × 1024 app icon.
+
+## Releasing (outside the App Store)
+Agent Buddy reads `~/.claude` and `~/.codex`, so it isn't sandboxed and is shared as a download, not through the Mac App Store.
+
+```bash
+scripts/release.sh 1.1
+```
+
+builds a universal (Apple silicon + Intel) Release app with Hardened Runtime, signs it, and makes `dist/AgentBuddy-1.1.dmg`.
+
+One-time setup for a release other Macs open without warnings:
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/) and create a **Developer ID Application**
+   certificate (Xcode ▸ Settings ▸ Accounts ▸ Manage Certificates ▸ +). The script picks it up automatically;
+   without it the app is signed ad-hoc (fine for testing).
+2. Save notarization credentials once, using an [app-specific password](https://account.apple.com):
+   `xcrun notarytool store-credentials agentbuddy --apple-id <your Apple ID> --team-id <TEAM ID>`
+3. Release with `NOTARY_PROFILE=agentbuddy scripts/release.sh 1.1`: it notarizes and staples the DMG.
+
+Then upload the DMG to a GitHub Release (`gh release create v1.1 dist/AgentBuddy-1.1.dmg`) on a public repo, or to your own site.
 
 ## Code
 - `Activity.swift`: activities, colours, and the tool/command → activity mapping for Claude and Codex
@@ -124,3 +155,5 @@ Developer helper: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <f
 - `SoundEngine.swift`: the sound synthesizer and which sound plays for which activity
 - `Interaction.swift`: mouse state (hover / pokes), opening apps and folders, menu helpers
 - `AgentBuddyApp.swift`: menu bar item, the floating window (drag, click, right-click menu), and when sounds play
+- `LaunchAtLogin.swift`: the Launch at Login switch (a macOS login item)
+- `scripts/release.sh`: Release build, signing, DMG and notarization

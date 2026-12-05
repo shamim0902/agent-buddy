@@ -169,10 +169,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = AgentBuddy;
 				INFOPLIST_KEY_LSUIElement = YES;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Hasanuzzaman Shamim";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = NO;
-				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
 				"CODE_SIGN_IDENTITY" = "-";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -199,10 +200,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = AgentBuddy;
 				INFOPLIST_KEY_LSUIElement = YES;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Hasanuzzaman Shamim";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = NO;
-				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
 				"CODE_SIGN_IDENTITY" = "-";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

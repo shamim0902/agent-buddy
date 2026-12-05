@@ -56,6 +56,7 @@ struct MenuContent: View {
         Button("Show / Hide Buddy") { delegate.toggleBuddy() }
             .keyboardShortcut("b")
         Button("Move Buddy to Corner") { delegate.resetPosition() }
+        Toggle("Launch at Login", isOn: Binding(get: { LaunchAtLogin.isOn }, set: { LaunchAtLogin.set($0) }))
         Divider()
         Picker("Avatar", selection: $avatar) {
             ForEach(AvatarKind.allCases) { Text($0.title).tag($0.rawValue) }
@@ -149,6 +150,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let i = args.firstIndex(of: "--render-gags"), i + 1 < args.count {
             renderGags(to: URL(fileURLWithPath: args[i + 1]))
+            NSApp.terminate(nil)
+            return
+        }
+        if let i = args.firstIndex(of: "--render-icon"), i + 1 < args.count {
+            renderIcon(to: URL(fileURLWithPath: args[i + 1]))
             NSApp.terminate(nil)
             return
         }
@@ -266,6 +272,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     try? png.write(to: folder.appendingPathComponent("\(gag.rawValue)-\(n).png"))
                 }
             }
+        }
+    }
+
+    /// Developer helper: `AgentBuddy --render-icon <file.png>` draws the 1024 × 1024 app icon.
+    @MainActor private func renderIcon(to file: URL) {
+        let cat = Cat3DController()
+        cat.fur = .orange
+        cat.activity = .coding
+        let still = cat.snapshot(size: CGSize(width: 900, height: 712), t: 1000.3)
+        let icon = ZStack {
+            RoundedRectangle(cornerRadius: 185, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 1.0, green: 0.86, blue: 0.6), Color(red: 0.98, green: 0.6, blue: 0.36)],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 185, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.35), lineWidth: 6)
+                )
+                .frame(width: 824, height: 824)
+                .shadow(color: .black.opacity(0.28), radius: 18, y: 10)
+            Image(nsImage: still).resizable().scaledToFit()
+                .frame(width: 800)
+                .offset(y: 40)
+                .mask(RoundedRectangle(cornerRadius: 185, style: .continuous).frame(width: 824, height: 824))
+        }
+        .frame(width: 1024, height: 1024)
+        let r = ImageRenderer(content: icon)
+        r.scale = 1
+        if let img = r.nsImage, let tiff = img.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: file)
         }
     }
 
@@ -478,6 +514,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         menu.addItem(.separator())
+        menu.addItem(ActionItem("Launch at Login", symbol: "power.circle", checked: LaunchAtLogin.isOn) {
+            LaunchAtLogin.set(!LaunchAtLogin.isOn)
+        })
         menu.addItem(ActionItem("Move to Corner", symbol: "arrow.down.right.square") { [weak self] in self?.resetPosition() })
         menu.addItem(ActionItem("Hide Buddy", symbol: "eye.slash") { [weak self] in self?.toggleBuddy() })
         menu.addItem(ActionItem("Quit Agent Buddy", symbol: "power") { NSApp.terminate(nil) })
