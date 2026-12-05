@@ -105,6 +105,14 @@ final class Cat3DController: NSObject, SCNSceneRendererDelegate {
         didSet { if activity != oldValue { activityChanged = true } }
     }
     var fur: CatColor = .orange { didSet { if fur != oldValue { applyFur() } } }
+    /// Mouse reactions: when the cat was last clicked, and where the mouse is over it.
+    var pokedAt: Date?
+    var hoverX: CGFloat?
+    private var pokeAge: Double? {
+        guard let p = pokedAt else { return nil }
+        let age = Date().timeIntervalSince(p)
+        return age < 1.8 ? age : nil
+    }
     var timeOffset: Double = 0
 
     private var activityChanged = true
@@ -617,7 +625,24 @@ final class Cat3DController: NSObject, SCNSceneRendererDelegate {
     func update(t: Double) {
         let dt = min(0.1, max(0, t - (lastT ?? t)))
         lastT = t
-        let target = pose(for: activity, t: t)
+        var target = pose(for: activity, t: t)
+        // mouse over: looks towards the cursor with ears up; click: happy wiggle with hearts
+        if let hx = hoverX, pokeAge == nil {
+            target.headYaw = Float(hx - 0.42) * 0.9
+            target.headPitch = -0.06
+            target.ear = -0.22
+            target.blush = max(target.blush, 0.6)
+            if [.open, .focused, .content, .sleep].contains(target.eyes) { target.eyes = .wide }
+            target.look = SIMD2(Float(hx - 0.42) * 0.06, 0.01)
+        }
+        if let age = pokeAge {
+            target.eyes = .happy
+            target.mouth = .smile
+            target.blush = 1
+            target.headYaw = 0
+            target.headRoll = Float(sin(age * 14)) * 0.12 * Float(1 - age / 1.8)
+            target.jump = Float(abs(sin(age * 8))) * 0.14 * Float(1 - age / 1.8)
+        }
         // ease every number towards its target, so poses blend instead of snapping
         let k = Float(1 - exp(-dt * 9))
         func ease(_ a: inout Float, _ b: Float) { a += (b - a) * k }
@@ -895,8 +920,9 @@ final class Cat3DController: NSObject, SCNSceneRendererDelegate {
             c.simdEulerAngles = v(Float(ph * 9 + seed), Float(ph * 7), Float(ph * 5))
         }
         for (i, h) in hearts.enumerated() {
-            h.isHidden = a != .done
-            guard a == .done else { continue }
+            let showHearts = a == .done || pokeAge != nil
+            h.isHidden = !showHearts
+            guard showHearts else { continue }
             let ph = fract(t * 0.55 + Double(i) / 3)
             h.simdPosition = headWorld(v(-0.4 + Float(i) * 0.4, 0.55, 0.2)) + v(0, Float(ph) * 0.5, 0)
             let s = Float(0.8 + ph * 0.6)
@@ -941,12 +967,16 @@ final class Cat3DController: NSObject, SCNSceneRendererDelegate {
 /// SceneKit view whose clicks still let you drag the floating window.
 final class DraggableSCNView: SCNView {
     override var mouseDownCanMoveWindow: Bool { true }
+    /// Let the window's own view handle clicks, hover and drags.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 struct Cat3DView: NSViewRepresentable {
     let activity: Activity
     var fur: CatColor = .orange
     var timeOffset: Double = 0
+    var pokedAt: Date? = nil
+    var hoverX: CGFloat? = nil
 
     func makeCoordinator() -> Cat3DController { Cat3DController() }
 
@@ -970,5 +1000,7 @@ struct Cat3DView: NSViewRepresentable {
         c.activity = activity
         c.fur = fur
         c.timeOffset = timeOffset
+        c.pokedAt = pokedAt
+        c.hoverX = hoverX
     }
 }

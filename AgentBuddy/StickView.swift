@@ -16,6 +16,10 @@ enum Gag: String, CaseIterable {
     case sleep, dazed, bananaSlip, tableFlip, anvil, working
     // longer "shows"
     case fight, pingPong, duet, escapeTop, tearOut
+    // quick reactions to the mouse (hover / click)
+    case hiWave, pokedFall, pokedBoing, pokedSpin
+
+    var isInterrupt: Bool { [.hiWave, .pokedFall, .pokedBoing, .pokedSpin].contains(self) }
 
     static func options(for a: Activity) -> [Gag] {
         switch a {
@@ -82,6 +86,10 @@ enum Gag: String, CaseIterable {
         case .moonwalk: [1.5]
         case .pushups: [0.7]
         case .kickups: [0.0]
+        case .hiWave: [0.4]
+        case .pokedFall: [0.2, 0.8]
+        case .pokedBoing: [0.5]
+        case .pokedSpin: [0.3]
         case .sprint: [1.0, 1.0875, 1.175, 1.2625, 1.35, 1.4375, 1.525, 1.6125]
         case .fight: [1.9, 6.75, 12.1, 14.2]
         case .pingPong: [2.2, 7.1, 10.4]
@@ -142,7 +150,9 @@ final class StickAnimator {
     }
 
     /// A random gag when the activity starts, then the next one when its time is up.
-    func update(_ a: Activity, t: Double, forced: Gag?) {
+    var lastHip: CGPoint { last.hip }
+
+    func update(_ a: Activity, t: Double, forced: Gag?, interrupt: Gag? = nil, interruptStart: Double? = nil) {
         if let forced {
             if gag != forced || !hasPose { gag = forced; gagStart = 0; blendFrom = last }
             return
@@ -153,6 +163,12 @@ final class StickAnimator {
             index = Int.random(in: 0..<1000)
             pick(options[index % options.count], t)
         }
+        // a mouse reaction takes over for a moment, then the normal gags resume
+        if let interrupt {
+            if gag != interrupt { pick(interrupt, interruptStart ?? t) }
+            return
+        }
+        if gag.isInterrupt { pick(options[index % options.count], t) }
         if let r = Self.request, let i = options.firstIndex(of: r) {
             Self.request = nil
             index = i
@@ -181,6 +197,9 @@ struct StickScene: View {
     var fur: CatColor = .orange
     /// Previews can pin a gag; live it rotates by itself.
     var forcedGag: Gag? = nil
+    /// Mouse reactions: when it was last clicked, and the mouse x over it (0...1).
+    var pokedAt: Date? = nil
+    var hoverX: CGFloat? = nil
     @State private var animator = StickAnimator()
 
     private static let ground: CGFloat = 176
@@ -220,7 +239,18 @@ struct StickScene: View {
 
     private func draw(_ ctx: inout GraphicsContext) {
         let G = Self.ground
-        animator.update(activity, t: t, forced: forcedGag)
+        var interrupt: Gag?, interruptStart: Double?
+        if forcedGag == nil {
+            if let poked = pokedAt, Date().timeIntervalSince(poked) < 1.8 {
+                let age = Date().timeIntervalSince(poked)
+                interrupt = [Gag.pokedFall, .pokedBoing, .pokedSpin][Int(poked.timeIntervalSince1970 * 10) % 3]
+                interruptStart = t - age
+            } else if hoverX != nil, [.idle, .sleeping, .done, .listening].contains(activity),
+                      !Gag.shows.contains(animator.gag) {
+                interrupt = .hiWave   // says hi to the mouse (but never interrupts a show)
+            }
+        }
+        animator.update(activity, t: t, forced: forcedGag, interrupt: interrupt, interruptStart: interruptStart)
         let gag = animator.gag
         let lt = forcedGag != nil ? t : t - animator.gagStart   // time into this gag
 
@@ -601,6 +631,9 @@ struct StickScene: View {
         case .startled, .waveAsk, .knockScreen, .bugSwat, .megaphone: return .wide
         case .lightbulb: return cyc(lt, 4.5) > 0.55 ? .happy : .dot
         case .furiousTyping, .tableFlip: return .angry
+        case .hiWave, .pokedSpin: return .happy
+        case .pokedBoing: return .wide
+        case .pokedFall: return lt > 0.4 && lt < 1.3 ? .cross : .wide
         case .fight: return lt < 3.6 ? .dot : .angry
         case .duet: return lt < 3.6 ? .dot : .happy
         case .escapeTop: return lt > 3.8 && lt < 9 ? .happy : lt >= 9 && lt < 10.4 ? .cross : .wide
@@ -1110,6 +1143,47 @@ struct StickScene: View {
             p.footBack = CGVector(dx: -12, dy: 49); p.footFront = CGVector(dx: 12, dy: 49)
         case .fight, .pingPong, .duet:
             p = friendShow(gag, lt).main
+        case .hiWave:
+            let cursorX = (hoverX ?? 0.5) * 240
+            p.hip = CGPoint(x: min(210, max(30, animator.lastHip.x)), y: standY)
+            p.facing = cursorX >= p.hip.x ? 1 : -1
+            p.handFront = CGVector(dx: 16, dy: -34 + sin(lt * 14) * 5)
+            p.handBack = CGVector(dx: -8, dy: 30)
+            p.head = -8
+        case .pokedFall:
+            let x = min(200, max(60, animator.lastHip.x))
+            if lt < 0.12 {
+                p.hip = CGPoint(x: x, y: standY - 4); p.torso = -15
+                p.handFront = CGVector(dx: 18, dy: -28); p.handBack = CGVector(dx: -18, dy: -28)
+            } else if lt < 0.45 {
+                let k = smooth((lt - 0.12) / 0.33)
+                p.hip = CGPoint(x: x, y: standY + (G - 7 - standY) * k)
+                p.rotation = -90 * k
+                p.handFront = CGVector(dx: 20, dy: -26); p.handBack = CGVector(dx: -20, dy: -24)
+            } else if lt < 1.3 {
+                p.hip = CGPoint(x: x, y: G - 7)
+                p.rotation = -90
+                p.footFront = CGVector(dx: 12 + sin(lt * 20) * 3, dy: 46); p.footBack = CGVector(dx: 8, dy: 48)
+                p.handFront = CGVector(dx: 18, dy: 6); p.handBack = CGVector(dx: -16, dy: 8)
+            } else {
+                let k = smooth((lt - 1.3) / 0.5)
+                p.hip = CGPoint(x: x, y: G - 7 - (G - 7 - standY) * k)
+                p.rotation = -90 * (1 - k)
+            }
+        case .pokedBoing:
+            let x = min(210, max(30, animator.lastHip.x))
+            let air = lt > 0.12 && lt < 0.95 ? sin((lt - 0.12) / 0.83 * .pi) : 0
+            p.hip = CGPoint(x: x, y: standY - air * 46)
+            if lt < 0.12 { p.squash = 1 - 0.3 * sin(lt / 0.12 * .pi) }
+            if lt > 0.95 && lt < 1.15 { p.squash = 1 - 0.25 * sin((lt - 0.95) / 0.2 * .pi) }
+            p.handFront = CGVector(dx: 16, dy: -36 * air); p.handBack = CGVector(dx: -16, dy: -36 * air)
+            p.footFront = CGVector(dx: 8, dy: 50 - 12 * air); p.footBack = CGVector(dx: -8, dy: 50 - 10 * air)
+        case .pokedSpin:
+            let x = min(210, max(30, animator.lastHip.x))
+            p.hip = CGPoint(x: x, y: standY - abs(sin(lt * 5)) * 8)
+            p.facing = lt < 1.3 ? cos(lt * 14) : 1
+            p.handFront = CGVector(dx: 26, dy: -6); p.handBack = CGVector(dx: -26, dy: -6)
+            p.footFront = CGVector(dx: 6, dy: 49); p.footBack = CGVector(dx: -6, dy: 49)
         case .escapeTop:
             p = escapeTop(lt)
         case .tearOut:
@@ -1379,6 +1453,15 @@ struct StickScene: View {
             } else {
                 drawAnvil(&ctx, CGPoint(x: p.hip.x + 60, y: G - 12))
             }
+        case .hiWave:
+            text("hi!", CGPoint(x: head.x + 18 * p.facing, y: head.y - 22 + CGFloat(sin(t * 4)) * 2), size: 13, color: accent)
+        case .pokedFall:
+            if lt > 0.05 && lt < 0.8 { text("ow!", CGPoint(x: head.x + 16, y: head.y - 20), size: 13, color: .red) }
+            if lt > 0.45 && lt < 1.3 { stars(around: CGPoint(x: head.x, y: head.y - 10)) }
+        case .pokedBoing:
+            if lt < 0.7 { text("boing!", CGPoint(x: head.x + 24, y: head.y - 14), size: 13, color: .orange) }
+        case .pokedSpin:
+            if lt < 1.3 { text("wheee!", CGPoint(x: head.x + 26, y: head.y - 16), size: 12, color: accent) }
         case .fight:
             guard lt > 3.6 else { break }
             let ft = lt - 3.6

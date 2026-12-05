@@ -19,29 +19,53 @@ struct AvatarView: View {
     let activity: Activity
     let t: Double
     var fur: CatColor = .orange
+    var pokedAt: Date? = nil
+    var hoverX: CGFloat? = nil
 
     var body: some View {
         switch kind {
-        case .cat3d: Cat3DView(activity: activity, fur: fur, timeOffset: t - Date().timeIntervalSinceReferenceDate)
-        case .cat: CatScene(activity: activity, t: t, fur: fur)
+        case .cat3d:
+            Cat3DView(activity: activity, fur: fur, timeOffset: t - Date().timeIntervalSinceReferenceDate,
+                      pokedAt: pokedAt, hoverX: hoverX)
+        case .cat:
+            CatScene(activity: activity, t: t, fur: fur).modifier(PokeBounce(pokedAt: pokedAt, hovering: hoverX != nil))
         case .stick:
             // the stick canvas is bigger than its slot (room to climb out of the paper),
             // anchored to the bottom-right so the paper itself stays in place
             GeometryReader { geo in
                 let w = geo.size.width * StickScene.canvas.width / 240
                 let h = geo.size.height * StickScene.canvas.height / 190
-                StickScene(activity: activity, t: t, fur: fur)
+                StickScene(activity: activity, t: t, fur: fur, pokedAt: pokedAt, hoverX: hoverX)
                     .frame(width: w, height: h)
                     .position(x: geo.size.width - w / 2, y: geo.size.height - h / 2)
             }
-        case .robot: Robot(activity: activity, t: t, scale: 1).frame(width: 240, height: 190)
+        case .robot:
+            Robot(activity: activity, t: t, scale: 1).frame(width: 240, height: 190)
+                .modifier(PokeBounce(pokedAt: pokedAt, hovering: hoverX != nil))
         }
+    }
+}
+
+/// Squash-and-bounce when clicked, a little lift while the mouse is over it.
+struct PokeBounce: ViewModifier {
+    let pokedAt: Date?
+    let hovering: Bool
+
+    func body(content: Content) -> some View {
+        let age = pokedAt.map { Date().timeIntervalSince($0) } ?? 99
+        let k = age < 0.9 ? 1 - age / 0.9 : 0
+        let wobble = sin(age * 18) * k
+        return content
+            .scaleEffect(x: 1 + 0.08 * wobble, y: 1 - 0.1 * wobble, anchor: .bottom)
+            .offset(y: -abs(sin(age * 9)) * 14 * k - (hovering ? 3 : 0))
+            .animation(.spring(duration: 0.25), value: hovering)
     }
 }
 
 /// The floating buddy: speech bubble + avatar (+ a small helper when a sub-agent works).
 struct BuddyView: View {
     @ObservedObject var watcher: SessionWatcher
+    @ObservedObject var interaction: Interaction
     @AppStorage("avatarStyle") private var avatar = AvatarKind.cat3d.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
 
@@ -75,6 +99,8 @@ struct BuddyView: View {
                 }
             }
             .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomTrailing)
+            .coordinateSpace(name: "buddy")
+            .onPreferenceChange(AvatarFramesKey.self) { interaction.frames = $0 }
             .animation(.spring(duration: 0.35), value: shown)
             .animation(.spring(duration: 0.35), value: watcher.agents.mapValues { $0.helperActivity })
         }
@@ -88,8 +114,12 @@ struct BuddyView: View {
                          agentName: showName ? agent.name : nil)
                 .frame(width: w)
             HStack(alignment: .bottom, spacing: 2) {
-                AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: fur(for: agent))
+                AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: fur(for: agent),
+                           pokedAt: interaction.pokes[agent], hoverX: interaction.hoverX(for: agent))
                     .frame(width: w, height: h)
+                    .background(GeometryReader { geo in
+                        Color.clear.preference(key: AvatarFramesKey.self, value: [agent: geo.frame(in: .named("buddy"))])
+                    })
                 if let helper = s.helperActivity {
                     VStack(spacing: 3) {
                         Text("Helper: \(helper.title)")
