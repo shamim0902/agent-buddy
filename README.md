@@ -12,6 +12,13 @@ and every move eases smoothly into the next. Prefer the original flat style? Men
 
 ![Flat cat poses](docs/flat-poses.png)
 
+**Stick Figure** (Avatar ▸ Stick Figure): an original stick figure in classic stick-animation style on a paper stage.
+It sprints in place while commands run, swings a hammer for builds, paces while thinking, does a **backflip** when done,
+gets knocked down dazed on errors, and sleeps on a pillow. Limbs use two-bone IK, and every pose blends into the next.
+Claude draws in dark ink, Codex in blue.
+
+![Stick figure poses](docs/stick-poses.png)
+
 Prefer a robot? Pick it from the menu bar (Avatar ▸ Robot). Cat coats: Orange, Gray, Black, Cream.
 
 ![Robot poses](docs/robot-poses.png)
@@ -64,6 +71,7 @@ Developer helper: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <f
 - `Activity.swift`: activities, colours, and the tool/command → activity mapping for Claude and Codex
 - `SessionWatcher.swift`: follows the Claude and Codex session logs and publishes what each agent is doing
 - `Cat3D.swift`: the 3D cat scene: model, lighting, expressions, props, effects and smooth pose blending
+- `StickView.swift`: the stick figure: IK rig, pose blending, animations, props and effects
 - `CatView.swift`: the flat cat, plus the animated laptop-screen art (also used as the 3D laptop's screen)
 - `BuddyView.swift`: the robot, the speech bubble, and the helper layout
 - `SoundEngine.swift`: the sound synthesizer and which sound plays for which activity
