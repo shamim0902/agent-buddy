@@ -26,6 +26,15 @@ hamster wheel; when it needs you it walks up and knocks on your screen.
 
 ![All stick figure gags](docs/stick-gags.png)
 
+**Shows** (on coffee breaks, or menu ▸ **Stick Shows**): the figure lives on a notebook page (sun by day, moon by night,
+drifting clouds) and sometimes breaks out of it. It **draws a friend with a giant pencil** and they have a **kung-fu fight**
+(the friend gets kicked right out of the paper), a **ping-pong match** with a scoreboard, or a **karaoke duet** under
+spotlights. It also **climbs out over the top of the page** to sit on the edge and wave at you, or **punches a hole through
+the paper**, steps out onto your desktop ("so BIG out here!"), then runs back and tapes the hole shut.
+When a command runs it now sprints forward across the page with a proper run cycle.
+
+![Stick figure shows](docs/stick-shows.png)
+
 Prefer a robot? Pick it from the menu bar (Avatar ▸ Robot). Cat coats: Orange, Gray, Black, Cream.
 
 ![Robot poses](docs/robot-poses.png)
