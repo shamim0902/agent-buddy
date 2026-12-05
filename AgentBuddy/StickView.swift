@@ -3,6 +3,57 @@ import SwiftUI
 // An original stick-figure avatar drawn on a little "paper" stage, in the energetic
 // style of classic stick animation. Limbs use two-bone IK: each pose only says where
 // the hips, hands and feet go, and elbows / knees follow.
+//
+// Every activity has several "gags" (routines). The figure switches to another gag
+// every few seconds, so it rarely repeats itself.
+
+// MARK: - Gags
+
+enum Gag: String, CaseIterable {
+    case typing, furiousTyping, reading, magnifier, sprint, hamsterWheel, hammer, phone, bugSwat
+    case whiteboard, pacing, lightbulb, meditate, planeThrow, megaphone, waveAsk, knockScreen
+    case explain, startled, backflip, moonwalk, dab, coffee, juggle, pushups, dance, kickups
+    case sleep, dazed, bananaSlip, tableFlip, anvil, working
+
+    static func options(for a: Activity) -> [Gag] {
+        switch a {
+        case .coding: [.typing, .furiousTyping]
+        case .working: [.working]
+        case .reading: [.reading]
+        case .researching: [.magnifier]
+        case .running: [.sprint, .hamsterWheel]
+        case .building: [.hammer]
+        case .testing: [.phone, .bugSwat]
+        case .planning: [.whiteboard]
+        case .thinking: [.pacing, .lightbulb, .meditate]
+        case .delegating: [.planeThrow, .megaphone]
+        case .asking: [.waveAsk, .knockScreen]
+        case .explaining: [.explain]
+        case .listening: [.startled]
+        case .done: [.backflip, .moonwalk, .dab]
+        case .idle: [.coffee, .juggle, .pushups, .dance, .kickups]
+        case .sleeping: [.sleep]
+        case .oops: [.dazed, .bananaSlip, .tableFlip, .anvil]
+        }
+    }
+
+    /// A moment (seconds into the gag) that shows it well, for preview pictures.
+    var previewMoment: Double {
+        switch self {
+        case .bananaSlip: 1.15
+        case .tableFlip: 2.2
+        case .anvil: 1.6
+        case .lightbulb: 3.4
+        case .knockScreen: 1.4
+        case .bugSwat: 1.0
+        case .backflip: 0.95
+        case .moonwalk: 1.5
+        case .pushups: 0.7
+        case .kickups: 0.0
+        default: 1.3
+        }
+    }
+}
 
 // MARK: - Pose
 
@@ -16,35 +67,55 @@ struct StickPose {
     var footFront = CGVector(dx: 9, dy: 50)
     var rotation: Double = 0                     // whole body, degrees, around the hip
     var facing: Double = 1                       // 1 right, -1 left (blends through 0 = turning)
+    var scale: Double = 1                        // > 1 = closer to the viewer
+    var squash: Double = 1                       // < 1 = squashed flat (cartoon style)
 
     static func lerp(_ a: StickPose, _ b: StickPose, _ k: Double) -> StickPose {
         func l(_ x: Double, _ y: Double) -> Double { x + (y - x) * k }
         func p(_ x: CGPoint, _ y: CGPoint) -> CGPoint { CGPoint(x: l(x.x, y.x), y: l(x.y, y.y)) }
         func v(_ x: CGVector, _ y: CGVector) -> CGVector { CGVector(dx: l(x.dx, y.dx), dy: l(x.dy, y.dy)) }
-        return StickPose(hip: p(a.hip, b.hip), torso: l(a.torso, b.torso), head: l(a.head, b.head),
-                         handBack: v(a.handBack, b.handBack), handFront: v(a.handFront, b.handFront),
-                         footBack: v(a.footBack, b.footBack), footFront: v(a.footFront, b.footFront),
-                         rotation: l(a.rotation, b.rotation), facing: l(a.facing, b.facing))
+        var r = StickPose()
+        r.hip = p(a.hip, b.hip); r.torso = l(a.torso, b.torso); r.head = l(a.head, b.head)
+        r.handBack = v(a.handBack, b.handBack); r.handFront = v(a.handFront, b.handFront)
+        r.footBack = v(a.footBack, b.footBack); r.footFront = v(a.footFront, b.footFront)
+        r.rotation = l(a.rotation, b.rotation); r.facing = l(a.facing, b.facing)
+        r.scale = l(a.scale, b.scale); r.squash = l(a.squash, b.squash)
+        return r
     }
 }
 
-/// Remembers the last pose so a new activity blends in instead of snapping.
+/// Picks the gag for the current activity and blends between poses.
 final class StickAnimator {
     private var activity: Activity?
-    private var switchAt = 0.0
-    private var from = StickPose()
+    private var activityStart = 0.0
+    private var seed = 0
+    private(set) var gag: Gag = .sleep
+    private(set) var gagStart = 0.0
+    private var blendFrom = StickPose()
     private var last = StickPose()
+    private var hasPose = false
 
-    func pose(_ a: Activity, t: Double, target: StickPose) -> StickPose {
-        if activity == nil { activity = a; last = target }
+    /// Chooses the gag: a random one when the activity starts, then the next one every 9 s.
+    func update(_ a: Activity, t: Double, forced: Gag?) {
         if a != activity {
             activity = a
-            switchAt = t
-            from = last
+            activityStart = t
+            seed = Int.random(in: 0..<1000)
         }
-        let k = min(1, max(0, (t - switchAt) / 0.4))
+        let options = Gag.options(for: a)
+        let next = forced ?? options[(seed + Int((t - activityStart) / 9)) % options.count]
+        if next != gag || !hasPose {
+            gag = next
+            gagStart = forced == nil ? t : 0
+            blendFrom = last
+        }
+    }
+
+    func pose(t: Double, target: StickPose) -> StickPose {
+        if !hasPose { hasPose = true; last = target; return target }
+        let k = min(1, max(0, (t - (gagStart == 0 ? t : gagStart)) / 0.4))
         let e = k * k * (3 - 2 * k)
-        last = StickPose.lerp(from, target, e)
+        last = StickPose.lerp(blendFrom, target, e)
         return last
     }
 }
@@ -55,6 +126,8 @@ struct StickScene: View {
     let activity: Activity
     let t: Double
     var fur: CatColor = .orange
+    /// Previews can pin a gag; live it rotates by itself.
+    var forcedGag: Gag? = nil
     @State private var animator = StickAnimator()
 
     private static let ground: CGFloat = 176
@@ -62,7 +135,6 @@ struct StickScene: View {
     private let upperArm: CGFloat = 22, foreArm: CGFloat = 21
     private let thigh: CGFloat = 26, shin: CGFloat = 26
 
-    /// Ink colour: Claude's coat picks dark ink, Codex (black coat) is blue, the helper gray.
     private var ink: Color {
         switch fur {
         case .orange: Color(red: 0.13, green: 0.13, blue: 0.16)
@@ -72,6 +144,7 @@ struct StickScene: View {
         }
     }
     private var accent: Color { activity.color }
+    private let wood = Color(red: 0.55, green: 0.38, blue: 0.25)
 
     var body: some View {
         Canvas { ctx, size in
@@ -82,55 +155,66 @@ struct StickScene: View {
         }
     }
 
-    // MARK: drawing
+    // MARK: frame
 
     private func draw(_ ctx: inout GraphicsContext) {
         let G = Self.ground
+        animator.update(activity, t: t, forced: forcedGag)
+        let gag = animator.gag
+        let lt = forcedGag != nil ? t : t - animator.gagStart   // time into this gag
+
         // paper stage
         let card = Path(roundedRect: CGRect(x: 4, y: 8, width: 232, height: 178), cornerRadius: 18)
         var shadow = ctx
         shadow.addFilter(.shadow(color: .black.opacity(0.25), radius: 6, y: 3))
         shadow.fill(card, with: .color(Color(red: 0.99, green: 0.98, blue: 0.95)))
         ctx.stroke(card, with: .color(.black.opacity(0.06)), lineWidth: 1)
+        ctx.clip(to: card)
         var groundLine = Path()
         groundLine.move(to: CGPoint(x: 16, y: G)); groundLine.addLine(to: CGPoint(x: 224, y: G))
         ctx.stroke(groundLine, with: .color(.black.opacity(0.18)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
 
-        drawSet(&ctx)
+        drawSet(&ctx, gag, lt)
 
-        let pose = animator.pose(activity, t: t, target: target())
-        // soft shadow under the figure
+        let pose = animator.pose(t: t, target: target(gag, lt))
         let lift = max(0, G - 50 - pose.hip.y)
-        let shadowW = max(14, 40 - lift * 0.5)
+        let shadowW = max(14, (40 - lift * 0.5) * pose.scale)
         ctx.fill(Path(ellipseIn: CGRect(x: pose.hip.x - shadowW / 2, y: G - 3, width: shadowW, height: 6)),
                  with: .color(.black.opacity(max(0.05, 0.16 - Double(lift) * 0.003))))
 
-        drawFigure(&ctx, pose)
-        drawEffects(&ctx, pose)
+        drawFigure(&ctx, pose, gag, lt)
+        drawEffects(&ctx, pose, gag, lt)
     }
 
-    /// Furniture and props that belong to the stage for this activity.
-    private func drawSet(_ ctx: inout GraphicsContext) {
+    private func cyc(_ lt: Double, _ period: Double) -> Double { (lt / period).truncatingRemainder(dividingBy: 1) }
+    private func smooth(_ x: Double) -> Double { let c = min(1, max(0, x)); return c * c * (3 - 2 * c) }
+    private func fract(_ x: Double) -> Double { x - floor(x) }
+
+    // MARK: set pieces (behind the figure)
+
+    private func drawSet(_ ctx: inout GraphicsContext, _ gag: Gag, _ lt: Double) {
         let G = Self.ground
         let line = StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
-        let wood = Color(red: 0.55, green: 0.38, blue: 0.25)
-        switch activity {
-        case .coding, .working, .reading:
-            // stool
+        switch gag {
+        case .typing, .furiousTyping, .working, .reading:
             var stool = Path()
             stool.move(to: CGPoint(x: 92, y: 141)); stool.addLine(to: CGPoint(x: 126, y: 141))
             stool.move(to: CGPoint(x: 97, y: 141)); stool.addLine(to: CGPoint(x: 94, y: G))
             stool.move(to: CGPoint(x: 121, y: 141)); stool.addLine(to: CGPoint(x: 124, y: G))
             ctx.stroke(stool, with: .color(wood), style: line)
-            // desk
-            var desk = Path()
-            desk.move(to: CGPoint(x: 136, y: 140)); desk.addLine(to: CGPoint(x: 226, y: 140))
-            desk.move(to: CGPoint(x: 142, y: 140)); desk.addLine(to: CGPoint(x: 142, y: G))
-            desk.move(to: CGPoint(x: 220, y: 140)); desk.addLine(to: CGPoint(x: 220, y: G))
-            ctx.stroke(desk, with: .color(wood), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-            if activity != .reading { drawLaptop(&ctx) }
-        case .planning:
-            // whiteboard on a stand, ticking off items
+            drawDesk(&ctx, angle: 0, laptop: gag != .reading, lt: lt)
+        case .tableFlip:
+            let ph = cyc(lt, 4)
+            let flip = ph < 0.38 ? 0 : ph < 0.7 ? smooth((ph - 0.38) / 0.32) : 1
+            drawDesk(&ctx, angle: -100 * flip, laptop: flip < 0.05, lt: lt)
+            if flip > 0.02 && flip < 1 { // laptop flying off
+                let k = flip
+                var g = ctx
+                g.translateBy(x: 166 + k * 70, y: 130 - sin(k * .pi) * 80)
+                g.rotate(by: .degrees(k * 540))
+                g.stroke(Path(CGRect(x: -12, y: -2, width: 24, height: 4)), with: .color(Color(white: 0.5)), lineWidth: 3)
+            }
+        case .whiteboard:
             let board = CGRect(x: 150, y: 56, width: 74, height: 70)
             var legs = Path()
             legs.move(to: CGPoint(x: 160, y: board.maxY)); legs.addLine(to: CGPoint(x: 156, y: G))
@@ -138,7 +222,7 @@ struct StickScene: View {
             ctx.stroke(legs, with: .color(.gray), style: line)
             ctx.fill(Path(roundedRect: board, cornerRadius: 4), with: .color(.white))
             ctx.stroke(Path(roundedRect: board, cornerRadius: 4), with: .color(.gray), lineWidth: 3)
-            let done = Int(t * 1.2) % 5
+            let done = Int(lt * 1.2) % 5
             for i in 0..<4 {
                 let y = board.minY + 14 + CGFloat(i) * 14
                 ctx.stroke(Path(CGRect(x: board.minX + 8, y: y - 4, width: 8, height: 8)), with: .color(.gray), lineWidth: 1.5)
@@ -150,40 +234,93 @@ struct StickScene: View {
                     ctx.stroke(tick, with: .color(.green), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 }
             }
-        case .building:
-            // a block with a nail being hammered in
+        case .hammer:
             ctx.fill(Path(roundedRect: CGRect(x: 150, y: G - 20, width: 40, height: 20), cornerRadius: 2), with: .color(wood.opacity(0.85)))
-            let phase = (t * 1.0).truncatingRemainder(dividingBy: 1)
-            let depth = CGFloat(min(1, phase / 0.55)) * 3
-            var nail = Path(); nail.move(to: CGPoint(x: 168, y: G - 20 - 10 + depth)); nail.addLine(to: CGPoint(x: 168, y: G - 20 + depth))
+            let depth = CGFloat(min(1, cyc(lt, 1) / 0.55)) * 3
+            var nail = Path(); nail.move(to: CGPoint(x: 168, y: G - 30 + depth)); nail.addLine(to: CGPoint(x: 168, y: G - 20 + depth))
             ctx.stroke(nail, with: .color(.gray), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
             ctx.stroke(Path(CGRect(x: 163, y: G - 31 + depth, width: 10, height: 1.5)), with: .color(.gray), lineWidth: 2)
-        case .sleeping:
-            // pillow
+        case .hamsterWheel:
+            let c = CGPoint(x: 112, y: G - 62)
+            var stand = Path()
+            stand.move(to: c); stand.addLine(to: CGPoint(x: 78, y: G))
+            stand.move(to: c); stand.addLine(to: CGPoint(x: 146, y: G))
+            ctx.stroke(stand, with: .color(wood), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            let spin = lt * 5
+            for i in 0..<8 {
+                let a = spin + Double(i) * .pi / 4
+                var s = Path(); s.move(to: c); s.addLine(to: CGPoint(x: c.x + cos(a) * 60, y: c.y + sin(a) * 60))
+                ctx.stroke(s, with: .color(.gray.opacity(0.35)), lineWidth: 1.5)
+            }
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 62, y: c.y - 62, width: 124, height: 124)), with: .color(Color(white: 0.55)), lineWidth: 4)
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(Color(white: 0.4)))
+        case .sleep:
             ctx.fill(Path(roundedRect: CGRect(x: 34, y: G - 14, width: 34, height: 14), cornerRadius: 7),
                      with: .color(Color(red: 0.78, green: 0.86, blue: 1)))
+        case .bananaSlip:
+            let ph = cyc(lt, 3.6)
+            var bx: CGFloat = 108, by: CGFloat = G - 3, spin = 0.0
+            if ph > 0.25 && ph < 0.6 {
+                let k = (ph - 0.25) / 0.35
+                bx += CGFloat(k) * 80; by -= CGFloat(sin(k * .pi)) * 50; spin = k * 720
+            } else if ph >= 0.6 { bx = 188 }
+            var g = ctx
+            g.translateBy(x: bx, y: by)
+            g.rotate(by: .degrees(spin))
+            var peel = Path()
+            peel.move(to: CGPoint(x: -9, y: 0)); peel.addQuadCurve(to: CGPoint(x: 9, y: 0), control: CGPoint(x: 0, y: -8))
+            peel.move(to: CGPoint(x: -3, y: -3)); peel.addLine(to: CGPoint(x: -10, y: 2))
+            peel.move(to: CGPoint(x: 3, y: -3)); peel.addLine(to: CGPoint(x: 10, y: 2))
+            g.stroke(peel, with: .color(.yellow), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        case .bugSwat:
+            let b = bugPosition(lt)
+            let wiggle = sin(lt * 30)
+            var legs = Path()
+            for i in -1...1 {
+                let x = b.x + CGFloat(i) * 3
+                legs.move(to: CGPoint(x: x, y: b.y)); legs.addLine(to: CGPoint(x: x - 2 + CGFloat(wiggle), y: b.y + 4))
+            }
+            ctx.stroke(legs, with: .color(.black.opacity(0.7)), lineWidth: 1.2)
+            ctx.fill(Path(ellipseIn: CGRect(x: b.x - 6, y: b.y - 4, width: 12, height: 7)), with: .color(Color(red: 0.7, green: 0.15, blue: 0.15)))
+            var ant = Path(); ant.move(to: CGPoint(x: b.x + 5, y: b.y - 2)); ant.addLine(to: CGPoint(x: b.x + 9, y: b.y - 6))
+            ctx.stroke(ant, with: .color(.black.opacity(0.7)), lineWidth: 1)
         default:
             break
         }
     }
 
-    private func drawLaptop(_ ctx: inout GraphicsContext) {
-        // seen from the side: keyboard deck on the desk and the lid facing the figure
+    private func drawDesk(_ ctx: inout GraphicsContext, angle: Double, laptop: Bool, lt: Double) {
+        let G = Self.ground
+        var g = ctx
+        // rotates around the far bottom leg (for the table flip)
+        g.translateBy(x: 220, y: G)
+        g.rotate(by: .degrees(angle))
+        g.translateBy(x: -220, y: -G)
+        var desk = Path()
+        desk.move(to: CGPoint(x: 136, y: 140)); desk.addLine(to: CGPoint(x: 226, y: 140))
+        desk.move(to: CGPoint(x: 142, y: 140)); desk.addLine(to: CGPoint(x: 142, y: G))
+        desk.move(to: CGPoint(x: 220, y: 140)); desk.addLine(to: CGPoint(x: 220, y: G))
+        g.stroke(desk, with: .color(wood), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        guard laptop else { return }
         var deck = Path(); deck.move(to: CGPoint(x: 146, y: 137)); deck.addLine(to: CGPoint(x: 186, y: 137))
-        ctx.stroke(deck, with: .color(Color(white: 0.55)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-        var lid = Path(); lid.move(to: CGPoint(x: 186, y: 137)); lid.addLine(to: CGPoint(x: 178, y: 104))
-        // screen glow towards the figure
-        var glow = ctx
+        g.stroke(deck, with: .color(Color(white: 0.55)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        var glow = g
         glow.addFilter(.blur(radius: 8))
         var beam = Path()
         beam.move(to: CGPoint(x: 178, y: 104)); beam.addLine(to: CGPoint(x: 186, y: 137)); beam.addLine(to: CGPoint(x: 150, y: 125)); beam.closeSubpath()
         glow.fill(beam, with: .color(accent.opacity(0.35)))
-        ctx.stroke(lid, with: .color(Color(white: 0.5)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        var lid = Path(); lid.move(to: CGPoint(x: 186, y: 137)); lid.addLine(to: CGPoint(x: 178, y: 104))
+        g.stroke(lid, with: .color(Color(white: 0.5)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+    }
+
+    private func bugPosition(_ lt: Double) -> CGPoint {
+        let ph = cyc(lt, 1.6)
+        let hop = (ph > 0.58 && ph < 0.78) ? sin((ph - 0.58) / 0.2 * .pi) * 14 : 0
+        return CGPoint(x: 120 + sin(lt * 1.7) * 52 + sin(lt * 4.1) * 6, y: Self.ground - 4 - hop)
     }
 
     // MARK: figure
 
-    /// Two-bone IK: returns (elbow/knee, hand/foot).
     private func ik(_ root: CGPoint, _ target: CGPoint, _ l1: CGFloat, _ l2: CGFloat, bend: CGFloat) -> (CGPoint, CGPoint) {
         let dx = target.x - root.x, dy = target.y - root.y
         var d = hypot(dx, dy)
@@ -191,9 +328,8 @@ struct StickScene: View {
         let base = atan2(dy, dx)
         let cosA = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)
         let a = base + bend * acos(min(1, max(-1, cosA)))
-        let joint = CGPoint(x: root.x + cos(a) * l1, y: root.y + sin(a) * l1)
-        let end = CGPoint(x: root.x + cos(base) * d, y: root.y + sin(base) * d)
-        return (joint, end)
+        return (CGPoint(x: root.x + cos(a) * l1, y: root.y + sin(a) * l1),
+                CGPoint(x: root.x + cos(base) * d, y: root.y + sin(base) * d))
     }
 
     private struct Skeleton {
@@ -201,11 +337,9 @@ struct StickScene: View {
         var elbowB, handB, elbowF, handF, kneeB, footB, kneeF, footF: CGPoint
     }
 
-    /// Joint positions in the figure's local space (hip at origin, facing right).
     private func skeleton(_ p: StickPose) -> Skeleton {
         let th = p.torso * .pi / 180
         let up = CGVector(dx: sin(th), dy: -cos(th))
-        let hip = CGPoint.zero
         let shoulder = CGPoint(x: up.dx * (torsoLen - 4), y: up.dy * (torsoLen - 4))
         let neck = CGPoint(x: up.dx * torsoLen, y: up.dy * torsoLen)
         let hh = th + p.head * .pi / 180
@@ -213,73 +347,104 @@ struct StickScene: View {
         func add(_ a: CGPoint, _ v: CGVector) -> CGPoint { CGPoint(x: a.x + v.dx, y: a.y + v.dy) }
         let (eB, hB) = ik(shoulder, add(shoulder, p.handBack), upperArm, foreArm, bend: 1)
         let (eF, hF) = ik(shoulder, add(shoulder, p.handFront), upperArm, foreArm, bend: 1)
-        let (kB, fB) = ik(hip, add(hip, p.footBack), thigh, shin, bend: -1)
-        let (kF, fF) = ik(hip, add(hip, p.footFront), thigh, shin, bend: -1)
-        return Skeleton(shoulder: shoulder, neck: neck, head: head, hip: hip,
+        let (kB, fB) = ik(.zero, add(.zero, p.footBack), thigh, shin, bend: -1)
+        let (kF, fF) = ik(.zero, add(.zero, p.footFront), thigh, shin, bend: -1)
+        return Skeleton(shoulder: shoulder, neck: neck, head: head, hip: .zero,
                         elbowB: eB, handB: hB, elbowF: eF, handF: hF, kneeB: kB, footB: fB, kneeF: kF, footF: fF)
     }
 
-    /// Local -> world.
+    /// Local (figure) space -> stage space, including rotation, facing, scale and squash.
     private func world(_ local: CGPoint, _ p: StickPose) -> CGPoint {
+        let G = Self.ground
         let r = p.rotation * .pi / 180
-        let x = local.x * p.facing, y = local.y
-        return CGPoint(x: p.hip.x + x * cos(r) - y * sin(r), y: p.hip.y + x * sin(r) + y * cos(r))
+        let x = local.x * p.facing * p.scale, y = local.y * p.scale
+        var w = CGPoint(x: p.hip.x + x * cos(r) - y * sin(r), y: p.hip.y + x * sin(r) + y * cos(r))
+        let sx = 1 + (1 - p.squash) * 0.6
+        w = CGPoint(x: p.hip.x + (w.x - p.hip.x) * sx, y: G + (w.y - G) * p.squash)
+        return w
     }
 
-    private func drawFigure(_ ctx: inout GraphicsContext, _ p: StickPose) {
+    private func drawFigure(_ ctx: inout GraphicsContext, _ p: StickPose, _ gag: Gag, _ lt: Double) {
+        let G = Self.ground
         let sk = skeleton(p)
         var g = ctx
+        g.translateBy(x: p.hip.x, y: G)
+        g.scaleBy(x: 1 + (1 - p.squash) * 0.6, y: p.squash)
+        g.translateBy(x: -p.hip.x, y: -G)
         g.translateBy(x: p.hip.x, y: p.hip.y)
         g.rotate(by: .degrees(p.rotation))
-        g.scaleBy(x: p.facing == 0 ? 0.01 : p.facing, y: 1)
+        let f = abs(p.facing) < 0.01 ? 0.01 : p.facing
+        g.scaleBy(x: f * p.scale, y: p.scale)
 
         let limb = StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round)
         func chain(_ pts: [CGPoint]) -> Path { var path = Path(); path.addLines(pts); return path }
 
-        // back limbs slightly lighter, for depth
         g.stroke(chain([sk.shoulder, sk.elbowB, sk.handB]), with: .color(ink.opacity(0.55)), style: limb)
-        g.stroke(chain([sk.hip, sk.kneeB, sk.footB]), with: .color(ink.opacity(0.55)), style: limb)
-        drawHeldBack(&g, sk)
+        g.stroke(chain([.zero, sk.kneeB, sk.footB]), with: .color(ink.opacity(0.55)), style: limb)
+        g.stroke(chain([.zero, sk.neck]), with: .color(ink), style: limb)
+        g.stroke(chain([.zero, sk.kneeF, sk.footF]), with: .color(ink), style: limb)
 
-        g.stroke(chain([sk.hip, sk.neck]), with: .color(ink), style: limb)
-        g.stroke(chain([sk.hip, sk.kneeF, sk.footF]), with: .color(ink), style: limb)
-
-        // head + face
         let headRect = CGRect(x: sk.head.x - headR, y: sk.head.y - headR, width: headR * 2, height: headR * 2)
         g.fill(Path(ellipseIn: headRect), with: .color(ink))
-        drawFace(&g, sk.head, p)
-        if activity == .building { drawHardHat(&g, sk.head, p) }
-        if activity == .reading || activity == .researching { drawGlasses(&g, sk.head) }
+        drawFace(&g, sk.head, gag, lt)
+        switch gag {
+        case .hammer: drawHardHat(&g, sk.head)
+        case .reading, .magnifier: drawGlasses(&g, sk.head)
+        case .moonwalk: drawFedora(&g, sk.head)
+        default: break
+        }
 
         g.stroke(chain([sk.shoulder, sk.elbowF, sk.handF]), with: .color(ink), style: limb)
-        drawHeldFront(&g, sk)
+        drawHeld(&g, sk, gag, lt)
     }
 
-    private func drawFace(_ g: inout GraphicsContext, _ h: CGPoint, _ p: StickPose) {
+    private enum Eyes { case dot, closed, happy, cross, wide, angry }
+
+    private func eyes(_ gag: Gag, _ lt: Double) -> Eyes {
+        switch gag {
+        case .sleep, .meditate: return .closed
+        case .backflip, .dab, .moonwalk, .dance, .juggle, .kickups, .planeThrow: return .happy
+        case .dazed: return .cross
+        case .bananaSlip: return cyc(lt, 3.6) > 0.3 && cyc(lt, 3.6) < 0.85 ? .cross : .dot
+        case .anvil: return cyc(lt, 3.4) > 0.3 && cyc(lt, 3.4) < 0.85 ? .cross : .wide
+        case .startled, .waveAsk, .knockScreen, .bugSwat, .megaphone: return .wide
+        case .lightbulb: return cyc(lt, 4.5) > 0.55 ? .happy : .dot
+        case .furiousTyping, .tableFlip: return .angry
+        default: return .dot
+        }
+    }
+
+    private func drawFace(_ g: inout GraphicsContext, _ h: CGPoint, _ gag: Gag, _ lt: Double) {
         let eye = CGPoint(x: h.x + 4.5, y: h.y - 2)
         let white = Color.white
-        switch activity {
-        case .sleeping:
+        let thin = StrokeStyle(lineWidth: 1.6, lineCap: .round)
+        switch eyes(gag, lt) {
+        case .closed:
             var e = Path(); e.move(to: CGPoint(x: eye.x - 3, y: eye.y)); e.addQuadCurve(to: CGPoint(x: eye.x + 3, y: eye.y), control: CGPoint(x: eye.x, y: eye.y + 3))
-            g.stroke(e, with: .color(white), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-        case .done, .delegating:
+            g.stroke(e, with: .color(white), style: thin)
+        case .happy:
             var e = Path(); e.move(to: CGPoint(x: eye.x - 3, y: eye.y + 1)); e.addQuadCurve(to: CGPoint(x: eye.x + 3, y: eye.y + 1), control: CGPoint(x: eye.x, y: eye.y - 3))
-            g.stroke(e, with: .color(white), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+            g.stroke(e, with: .color(white), style: thin)
             var m = Path(); m.move(to: CGPoint(x: h.x + 1, y: h.y + 4)); m.addQuadCurve(to: CGPoint(x: h.x + 8, y: h.y + 4), control: CGPoint(x: h.x + 5, y: h.y + 8))
-            g.stroke(m, with: .color(white), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-        case .oops:
+            g.stroke(m, with: .color(white), style: thin)
+        case .cross:
             for d in [-2.2, 2.2] {
                 var x = Path()
                 x.move(to: CGPoint(x: eye.x - 2 + d, y: eye.y - 2)); x.addLine(to: CGPoint(x: eye.x + 2 + d, y: eye.y + 2))
                 x.move(to: CGPoint(x: eye.x + 2 + d, y: eye.y - 2)); x.addLine(to: CGPoint(x: eye.x - 2 + d, y: eye.y + 2))
                 g.stroke(x, with: .color(white), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
             }
-        case .listening, .asking:
+        case .wide:
             g.fill(Path(ellipseIn: CGRect(x: eye.x - 2.6, y: eye.y - 2.6, width: 5.2, height: 5.2)), with: .color(white))
             g.fill(Path(ellipseIn: CGRect(x: h.x + 3, y: h.y + 4, width: 4, height: 4)), with: .color(white))
-        default:
-            let blink = (t.truncatingRemainder(dividingBy: 3.7)) < 0.12
-            if blink {
+        case .angry:
+            var brow = Path(); brow.move(to: CGPoint(x: eye.x - 3, y: eye.y - 5)); brow.addLine(to: CGPoint(x: eye.x + 3.5, y: eye.y - 2.5))
+            g.stroke(brow, with: .color(white), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            g.fill(Path(ellipseIn: CGRect(x: eye.x - 1.6, y: eye.y - 1, width: 3.2, height: 3.2)), with: .color(white))
+            var m = Path(); m.move(to: CGPoint(x: h.x + 2, y: h.y + 6)); m.addLine(to: CGPoint(x: h.x + 8, y: h.y + 5))
+            g.stroke(m, with: .color(white), style: thin)
+        case .dot:
+            if t.truncatingRemainder(dividingBy: 3.7) < 0.12 {
                 var e = Path(); e.move(to: CGPoint(x: eye.x - 2.5, y: eye.y)); e.addLine(to: CGPoint(x: eye.x + 2.5, y: eye.y))
                 g.stroke(e, with: .color(white), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
             } else {
@@ -295,7 +460,7 @@ struct StickScene: View {
         g.stroke(arm, with: .color(Color(white: 0.85)), lineWidth: 1.4)
     }
 
-    private func drawHardHat(_ g: inout GraphicsContext, _ h: CGPoint, _ p: StickPose) {
+    private func drawHardHat(_ g: inout GraphicsContext, _ h: CGPoint) {
         var dome = Path()
         dome.addArc(center: CGPoint(x: h.x, y: h.y - 3), radius: 12.5, startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
         dome.closeSubpath()
@@ -304,24 +469,31 @@ struct StickScene: View {
         g.stroke(brim, with: .color(Color(red: 0.95, green: 0.65, blue: 0.05)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
     }
 
-    // MARK: held props (drawn in the figure's local space)
-
-    private func drawHeldBack(_ g: inout GraphicsContext, _ sk: Skeleton) {
-        if activity == .researching { // hand behind the back: nothing to hold
-            return
-        }
+    private func drawFedora(_ g: inout GraphicsContext, _ h: CGPoint) {
+        g.fill(Path(roundedRect: CGRect(x: h.x - 8, y: h.y - 20, width: 16, height: 11), cornerRadius: 3), with: .color(Color(white: 0.12)))
+        var brim = Path(); brim.move(to: CGPoint(x: h.x - 14, y: h.y - 9)); brim.addLine(to: CGPoint(x: h.x + 15, y: h.y - 9))
+        g.stroke(brim, with: .color(Color(white: 0.12)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+        g.fill(Path(CGRect(x: h.x - 8, y: h.y - 13, width: 16, height: 2.5)), with: .color(.white))
     }
 
-    private func drawHeldFront(_ g: inout GraphicsContext, _ sk: Skeleton) {
+    // MARK: held props (figure's local space)
+
+    private func drawHeld(_ g: inout GraphicsContext, _ sk: Skeleton, _ gag: Gag, _ lt: Double) {
         let h = sk.handF
-        switch activity {
-        case .idle: // coffee mug
+        func along(_ from: CGPoint, _ to: CGPoint, _ dist: CGFloat) -> (CGPoint, CGVector) {
+            let dx = to.x - from.x, dy = to.y - from.y
+            let len = max(hypot(dx, dy), 0.1)
+            let u = CGVector(dx: dx / len, dy: dy / len)
+            return (CGPoint(x: to.x + u.dx * dist, y: to.y + u.dy * dist), u)
+        }
+        switch gag {
+        case .coffee:
             let mug = CGRect(x: h.x - 2, y: h.y - 12, width: 11, height: 12)
             g.fill(Path(roundedRect: mug, cornerRadius: 2), with: .color(.white))
             g.stroke(Path(roundedRect: mug, cornerRadius: 2), with: .color(ink), lineWidth: 2)
             var handle = Path(); handle.addArc(center: CGPoint(x: mug.maxX, y: mug.midY), radius: 3.5, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
             g.stroke(handle, with: .color(ink), lineWidth: 2)
-            if sk.handF.y > sk.shoulder.y { // steam while not sipping
+            if sk.handF.y > sk.shoulder.y {
                 for i in 0..<2 {
                     let ph = (t * 0.8 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
                     var s = Path()
@@ -331,7 +503,7 @@ struct StickScene: View {
                     g.stroke(s, with: .color(.gray.opacity(0.6 * (1 - ph))), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 }
             }
-        case .reading: // open book held in both hands
+        case .reading:
             let c = CGPoint(x: (sk.handF.x + sk.handB.x) / 2 + 2, y: (sk.handF.y + sk.handB.y) / 2 - 4)
             let flip = (t.truncatingRemainder(dividingBy: 3)) < 0.35
             var book = Path()
@@ -339,29 +511,40 @@ struct StickScene: View {
             book.move(to: CGPoint(x: c.x, y: c.y + 6)); book.addLine(to: CGPoint(x: c.x + 13, y: c.y - 2))
             if flip { book.move(to: CGPoint(x: c.x, y: c.y + 6)); book.addLine(to: CGPoint(x: c.x + 2, y: c.y - 9)) }
             g.stroke(book, with: .color(Color(red: 0.25, green: 0.45, blue: 0.85)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-        case .researching: // magnifying glass
+        case .magnifier:
             var handle = Path(); handle.move(to: h); handle.addLine(to: CGPoint(x: h.x + 7, y: h.y - 7))
             g.stroke(handle, with: .color(Color(red: 0.45, green: 0.3, blue: 0.18)), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
             let lens = CGRect(x: h.x + 4, y: h.y - 22, width: 16, height: 16)
             g.fill(Path(ellipseIn: lens), with: .color(.cyan.opacity(0.25)))
             g.stroke(Path(ellipseIn: lens), with: .color(Color(red: 0.85, green: 0.7, blue: 0.35)), lineWidth: 3)
-        case .testing: // phone with ticks
+        case .phone:
             let phone = CGRect(x: h.x - 1, y: h.y - 17, width: 10, height: 17)
             g.fill(Path(roundedRect: phone, cornerRadius: 2), with: .color(Color(white: 0.15)))
             g.fill(Path(roundedRect: phone.insetBy(dx: 1.5, dy: 2), cornerRadius: 1), with: .color(Int(t * 2) % 2 == 0 ? .green : accent))
-        case .building: // big hammer along the forearm direction
-            let dir = CGVector(dx: h.x - sk.elbowF.x, dy: h.y - sk.elbowF.y)
-            let len = max(hypot(dir.dx, dir.dy), 0.1)
-            let u = CGVector(dx: dir.dx / len, dy: dir.dy / len)
-            let tip = CGPoint(x: h.x + u.dx * 24, y: h.y + u.dy * 24)
+        case .hammer:
+            let (tip, u) = along(sk.elbowF, h, 24)
             var handle = Path(); handle.move(to: h); handle.addLine(to: tip)
             g.stroke(handle, with: .color(Color(red: 0.55, green: 0.35, blue: 0.2)), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
             var head = Path()
             head.move(to: CGPoint(x: tip.x - u.dy * 9, y: tip.y + u.dx * 9)); head.addLine(to: CGPoint(x: tip.x + u.dy * 9, y: tip.y - u.dx * 9))
             g.stroke(head, with: .color(Color(white: 0.45)), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-        case .delegating: // paper plane in hand during the wind-up
-            let ph = (t / 2).truncatingRemainder(dividingBy: 1)
-            if ph < 0.45 { drawPlane(&g, at: CGPoint(x: h.x + 2, y: h.y - 4), angle: -10) }
+        case .bugSwat:
+            let (tip, u) = along(sk.elbowF, h, 22)
+            var handle = Path(); handle.move(to: h); handle.addLine(to: tip)
+            g.stroke(handle, with: .color(.gray), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            var swatter = Path()
+            let c = CGPoint(x: tip.x + u.dx * 7, y: tip.y + u.dy * 7)
+            swatter.addRoundedRect(in: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16), cornerSize: CGSize(width: 3, height: 3))
+            g.fill(swatter, with: .color(Color(red: 0.2, green: 0.7, blue: 0.4).opacity(0.85)))
+        case .planeThrow:
+            if cyc(lt, 2) < 0.45 { drawPlane(&g, at: CGPoint(x: h.x + 2, y: h.y - 4), angle: -10) }
+        case .megaphone:
+            let mouth = CGPoint(x: sk.head.x + 8, y: sk.head.y + 3)
+            var cone = Path()
+            cone.move(to: CGPoint(x: mouth.x, y: mouth.y - 3)); cone.addLine(to: CGPoint(x: mouth.x + 22, y: mouth.y - 11))
+            cone.addLine(to: CGPoint(x: mouth.x + 22, y: mouth.y + 11)); cone.addLine(to: CGPoint(x: mouth.x, y: mouth.y + 3)); cone.closeSubpath()
+            g.fill(cone, with: .color(Color(red: 0.95, green: 0.35, blue: 0.3)))
+            g.stroke(cone, with: .color(.white), lineWidth: 1.5)
         default:
             break
         }
@@ -379,182 +562,396 @@ struct StickScene: View {
 
     // MARK: poses
 
-    private func target() -> StickPose {
+    private func target(_ gag: Gag, _ lt: Double) -> StickPose {
         var p = StickPose()
         let G = Self.ground
         let standY = G - 50
-        func cyc(_ period: Double) -> Double { (t / period).truncatingRemainder(dividingBy: 1) }
-        func smooth(_ x: Double) -> Double { let c = min(1, max(0, x)); return c * c * (3 - 2 * c) }
 
-        switch activity {
-        case .coding, .working:
-            let fast = activity == .coding ? 16.0 : 9.0
+        func seated(_ speed: Double, lean: Double, headBob: Double = 0) {
             p.hip = CGPoint(x: 112, y: 139)
-            p.torso = 14
-            p.head = 8
+            p.torso = lean
+            p.head = 8 + sin(lt * 30) * headBob
             p.footBack = CGVector(dx: 20, dy: 37); p.footFront = CGVector(dx: 27, dy: 37)
-            p.handBack = CGVector(dx: 30, dy: 30 - abs(sin(t * fast)) * 4)
-            p.handFront = CGVector(dx: 40, dy: 27 - abs(sin(t * fast + .pi / 2)) * 4)
-        case .reading:
-            p.hip = CGPoint(x: 112, y: 139)
-            p.torso = 6
-            p.head = 18 + sin(t * 1.5) * 3
-            p.footBack = CGVector(dx: 20, dy: 37); p.footFront = CGVector(dx: 27, dy: 37)
-            p.handBack = CGVector(dx: 18, dy: 18); p.handFront = CGVector(dx: 26, dy: 16)
-        case .researching:
-            p.hip = CGPoint(x: 100 + sin(t * 0.9) * 10, y: standY + 2)
-            p.torso = 22
-            p.head = 10 + sin(t * 1.8) * 6
-            p.handBack = CGVector(dx: -14, dy: 22)
-            p.handFront = CGVector(dx: 24 + sin(t * 2.2) * 4, dy: -2 + cos(t * 2.2) * 4)
-            p.footBack = CGVector(dx: -12, dy: 48); p.footFront = CGVector(dx: 12, dy: 48)
-        case .running:
-            let ph = t * 2 * .pi / 0.55
-            p.hip = CGPoint(x: 105, y: standY - 2 - abs(sin(ph)) * 4)
-            p.torso = 18
-            p.head = -6
-            func foot(_ a: Double) -> CGVector {
-                CGVector(dx: cos(a) * 18 + 4, dy: 48 - max(0, sin(a)) * 16)
-            }
+            p.handBack = CGVector(dx: 30, dy: 30 - abs(sin(lt * speed)) * 4)
+            p.handFront = CGVector(dx: 40, dy: 27 - abs(sin(lt * speed + .pi / 2)) * 4)
+        }
+        func walk(_ speed: Double, stride: Double) {
+            p.footFront = CGVector(dx: sin(lt * speed) * stride, dy: 49 - max(0, cos(lt * speed)) * 3)
+            p.footBack = CGVector(dx: -sin(lt * speed) * stride, dy: 49 - max(0, -cos(lt * speed)) * 3)
+        }
+        func run(_ period: Double) {
+            let ph = lt * 2 * .pi / period
+            func foot(_ a: Double) -> CGVector { CGVector(dx: cos(a) * 18 + 4, dy: 48 - max(0, sin(a)) * 16) }
             p.footFront = foot(ph); p.footBack = foot(ph + .pi)
             p.handFront = CGVector(dx: -cos(ph) * 16 + 6, dy: 18)
             p.handBack = CGVector(dx: cos(ph) * 16 + 6, dy: 18)
-        case .building:
-            let ph = cyc(1.0)
+            p.torso = 18; p.head = -6
+        }
+
+        switch gag {
+        case .typing: seated(16, lean: 14)
+        case .working: seated(9, lean: 12)
+        case .furiousTyping: seated(34, lean: 24, headBob: 3)
+        case .reading:
+            p.hip = CGPoint(x: 112, y: 139)
+            p.torso = 6; p.head = 18 + sin(lt * 1.5) * 3
+            p.footBack = CGVector(dx: 20, dy: 37); p.footFront = CGVector(dx: 27, dy: 37)
+            p.handBack = CGVector(dx: 18, dy: 18); p.handFront = CGVector(dx: 26, dy: 16)
+        case .magnifier:
+            p.hip = CGPoint(x: 100 + sin(lt * 0.9) * 10, y: standY + 2)
+            p.torso = 22; p.head = 10 + sin(lt * 1.8) * 6
+            p.handBack = CGVector(dx: -14, dy: 22)
+            p.handFront = CGVector(dx: 24 + sin(lt * 2.2) * 4, dy: -2 + cos(lt * 2.2) * 4)
+            p.footBack = CGVector(dx: -12, dy: 48); p.footFront = CGVector(dx: 12, dy: 48)
+        case .sprint:
+            p.hip = CGPoint(x: 105, y: standY - 2 - abs(sin(lt * 2 * .pi / 0.55)) * 4)
+            run(0.55)
+        case .hamsterWheel:
+            p.hip = CGPoint(x: 112, y: G - 62 + 4 - abs(sin(lt * 2 * .pi / 0.38)) * 3)
+            run(0.38)
+            p.torso = 24
+            p.footFront.dy -= 2; p.footBack.dy -= 2
+        case .hammer:
+            let ph = cyc(lt, 1)
             p.hip = CGPoint(x: 120, y: standY + 4)
             p.torso = ph < 0.5 ? -8 + 20 * smooth(ph / 0.5) : 12 - 20 * smooth((ph - 0.5) / 0.5)
             p.footBack = CGVector(dx: -14, dy: 46); p.footFront = CGVector(dx: 12, dy: 46)
-            // wind up overhead, then strike down onto the nail
             let up = CGVector(dx: -12, dy: -30), hit = CGVector(dx: 32, dy: 14)
             let k = ph < 0.4 ? smooth(ph / 0.4) : ph < 0.55 ? 1 - pow((ph - 0.4) / 0.15, 2) : 0
             p.handFront = CGVector(dx: hit.dx + (up.dx - hit.dx) * k, dy: hit.dy + (up.dy - hit.dy) * k)
             p.handBack = CGVector(dx: p.handFront.dx - 4, dy: p.handFront.dy + 4)
-        case .testing:
+        case .phone:
             p.hip = CGPoint(x: 108, y: standY)
             p.head = 14
-            p.handFront = CGVector(dx: 16, dy: 2 + sin(t * 8) * 1)
+            p.handFront = CGVector(dx: 16, dy: 2 + sin(lt * 8))
             p.handBack = CGVector(dx: 10, dy: 8)
-        case .planning:
+        case .bugSwat:
+            let b = bugPosition(lt)
+            let dir = cos(lt * 1.7)
+            p.facing = max(-1, min(1, dir * 4))
+            p.hip = CGPoint(x: min(196, max(44, b.x - 40 * p.facing)), y: standY + 2)
+            walk(9, stride: 10)
+            let ph = cyc(lt, 1.6)
+            if ph < 0.55 {
+                let k = smooth(ph / 0.55)
+                p.handFront = CGVector(dx: 6 - 12 * k, dy: 10 - 40 * k)
+            } else if ph < 0.62 {
+                let k = smooth((ph - 0.55) / 0.07)
+                p.handFront = CGVector(dx: -6 + 36 * k, dy: -30 + 60 * k)
+            } else {
+                p.handFront = CGVector(dx: 30, dy: 30)
+            }
+            p.torso = ph > 0.55 && ph < 0.85 ? 26 : 6
+            p.handBack = CGVector(dx: -14, dy: 18)
+        case .whiteboard:
             p.hip = CGPoint(x: 120, y: standY)
-            p.torso = 4
-            p.head = -4
-            let row = Double(Int(t * 1.2) % 4)
-            p.handFront = CGVector(dx: 38 + sin(t * 9) * 3, dy: -36 + row * 14 * 0.9)
+            p.torso = 4; p.head = -4
+            let row = Double(Int(lt * 1.2) % 4)
+            p.handFront = CGVector(dx: 38 + sin(lt * 9) * 3, dy: -36 + row * 12.6)
             p.handBack = CGVector(dx: -6, dy: 34)
-        case .thinking:
-            let walk = sin(t * 0.8)
-            let dir = cos(t * 0.8)
-            p.hip = CGPoint(x: 112 + walk * 40, y: standY - abs(sin(t * 5)) * 1.5)
+        case .pacing:
+            let dir = cos(lt * 0.8)
+            p.hip = CGPoint(x: 112 + sin(lt * 0.8) * 40, y: standY - abs(sin(lt * 5)) * 1.5)
             p.facing = max(-1, min(1, dir * 5))
             p.head = -10
             let stride = abs(dir) * 12
-            p.footFront = CGVector(dx: sin(t * 5) * stride, dy: 49)
-            p.footBack = CGVector(dx: -sin(t * 5) * stride, dy: 49)
-            p.handFront = CGVector(dx: 8, dy: -6)    // hand on chin
-            p.handBack = CGVector(dx: -12, dy: 26)   // hand behind the back
-        case .delegating:
-            let ph = cyc(2)
+            p.footFront = CGVector(dx: sin(lt * 5) * stride, dy: 49)
+            p.footBack = CGVector(dx: -sin(lt * 5) * stride, dy: 49)
+            p.handFront = CGVector(dx: 8, dy: -6)
+            p.handBack = CGVector(dx: -12, dy: 26)
+        case .lightbulb:
+            let ph = cyc(lt, 4.5)
+            p.hip = CGPoint(x: 110, y: standY)
+            if ph < 0.55 { // scratching head
+                p.handFront = CGVector(dx: 2, dy: -24 + sin(lt * 16) * 3)
+                p.head = -6 + sin(lt * 3) * 6
+                p.handBack = CGVector(dx: -8, dy: 30)
+            } else { // eureka!
+                let hop = ph < 0.66 ? sin((ph - 0.55) / 0.11 * .pi) * 12 : 0
+                p.hip.y -= hop
+                p.handFront = CGVector(dx: 8, dy: -40)
+                p.handBack = CGVector(dx: -16, dy: 14)
+                p.head = -14
+            }
+        case .meditate:
+            p.hip = CGPoint(x: 112, y: standY - 4 + sin(lt * 1.6) * 4)
+            p.footFront = CGVector(dx: 16, dy: 12); p.footBack = CGVector(dx: -16, dy: 12)
+            p.handFront = CGVector(dx: 16, dy: 30); p.handBack = CGVector(dx: -16, dy: 30)
+            p.head = -4
+        case .planeThrow:
+            let ph = cyc(lt, 2)
             p.hip = CGPoint(x: 100, y: standY)
             p.footBack = CGVector(dx: -14, dy: 48); p.footFront = CGVector(dx: 14, dy: 48)
-            if ph < 0.45 { // wind up
+            if ph < 0.45 {
                 let k = smooth(ph / 0.45)
                 p.torso = -10 * k
                 p.handFront = CGVector(dx: 10 - 30 * k, dy: 10 - 30 * k)
-            } else { // throw
+            } else {
                 let k = smooth((ph - 0.45) / 0.2)
                 p.torso = -10 + 26 * k
                 p.handFront = CGVector(dx: -20 + 52 * k, dy: -20 + 10 * k)
             }
             p.handBack = CGVector(dx: 16, dy: 22)
-        case .asking:
-            let hop = abs(sin(t * 6))
+        case .megaphone:
+            p.hip = CGPoint(x: 96, y: standY)
+            p.torso = -8; p.head = sin(lt * 12) * 3
+            p.handFront = CGVector(dx: 16, dy: -10); p.handBack = CGVector(dx: 10, dy: -4)
+            p.footBack = CGVector(dx: -14, dy: 48); p.footFront = CGVector(dx: 12, dy: 48)
+        case .waveAsk:
+            let hop = abs(sin(lt * 6))
             p.hip = CGPoint(x: 110, y: standY - hop * 9)
-            p.handFront = CGVector(dx: 14 + sin(t * 12) * 6, dy: -36)
-            p.handBack = CGVector(dx: -12 - sin(t * 12) * 6, dy: -36)
+            p.handFront = CGVector(dx: 14 + sin(lt * 12) * 6, dy: -36)
+            p.handBack = CGVector(dx: -12 - sin(lt * 12) * 6, dy: -36)
             p.footFront = CGVector(dx: 8, dy: 48 - hop * 4); p.footBack = CGVector(dx: -8, dy: 48 - hop * 4)
             p.head = -8
-        case .explaining:
+        case .knockScreen: // walks up to the "glass" and knocks on your screen
+            let ph = cyc(lt, 3.4)
+            let near = ph < 0.2 ? smooth(ph / 0.2) : ph < 0.85 ? 1 : 1 - smooth((ph - 0.85) / 0.15)
+            p.scale = 1 + 0.95 * near
+            p.hip = CGPoint(x: 110 + 10 * near, y: standY + 58 * near)
+            walk(10, stride: 10 * (1 - near))
+            let knock = ph > 0.25 && ph < 0.85 ? abs(sin(lt * 11)) : 0
+            p.handFront = CGVector(dx: 14 + 6 * knock, dy: -8 - 4 * knock)
+            p.handBack = CGVector(dx: -8, dy: 26)
+            p.head = -4
+        case .explain:
             p.hip = CGPoint(x: 108, y: standY)
-            p.head = sin(t * 3) * 6
-            p.handFront = CGVector(dx: 22 + sin(t * 3) * 6, dy: 6 + sin(t * 4.5) * 8)
-            p.handBack = CGVector(dx: -10 + sin(t * 2) * 4, dy: 20)
-        case .listening:
-            let ph = cyc(1.8)
+            p.head = sin(lt * 3) * 6
+            p.handFront = CGVector(dx: 22 + sin(lt * 3) * 6, dy: 6 + sin(lt * 4.5) * 8)
+            p.handBack = CGVector(dx: -10 + sin(lt * 2) * 4, dy: 20)
+        case .startled:
+            let ph = cyc(lt, 1.8)
             let jump = ph < 0.35 ? sin(ph / 0.35 * .pi) : 0
             p.hip = CGPoint(x: 108, y: standY - jump * 18)
             p.handFront = CGVector(dx: 24, dy: -12 - jump * 8)
             p.handBack = CGVector(dx: -24, dy: -12 - jump * 8)
             p.footFront = CGVector(dx: 12, dy: 48 - jump * 8); p.footBack = CGVector(dx: -12, dy: 48 - jump * 8)
             p.head = -6
-        case .done: // backflip, then celebrate
-            let ph = cyc(2.6)
+        case .backflip:
+            let ph = cyc(lt, 2.6)
             p.hip = CGPoint(x: 112, y: standY)
-            if ph < 0.15 { // crouch
+            if ph < 0.15 {
                 let k = smooth(ph / 0.15)
                 p.hip.y += 12 * k
                 p.footBack = CGVector(dx: -10, dy: 50 - 12 * k); p.footFront = CGVector(dx: 10, dy: 50 - 12 * k)
                 p.handFront = CGVector(dx: -18 * k, dy: 30); p.handBack = CGVector(dx: -22 * k, dy: 30)
                 p.torso = 14 * k
-            } else if ph < 0.62 { // airborne, rotating backwards, tucked
+            } else if ph < 0.62 {
                 let k = (ph - 0.15) / 0.47
                 p.hip.y += -sin(k * .pi) * 52 + 12 * (1 - k)
                 p.rotation = -360 * smooth(k)
                 p.footBack = CGVector(dx: 14, dy: 22); p.footFront = CGVector(dx: 18, dy: 24)
                 p.handFront = CGVector(dx: 22, dy: 26); p.handBack = CGVector(dx: 18, dy: 28)
                 p.torso = 18
-            } else if ph < 0.74 { // land
+            } else if ph < 0.74 {
                 let k = smooth((ph - 0.62) / 0.12)
                 p.hip.y += 12 * (1 - k)
                 p.footBack = CGVector(dx: -10, dy: 38 + 12 * k); p.footFront = CGVector(dx: 10, dy: 38 + 12 * k)
                 p.handFront = CGVector(dx: 20, dy: 10); p.handBack = CGVector(dx: -20, dy: 10)
-            } else { // arms up, little bounces
-                let b = abs(sin((ph - 0.74) * 20))
-                p.hip.y -= b * 4
+            } else {
+                p.hip.y -= abs(sin((ph - 0.74) * 20)) * 4
                 p.handFront = CGVector(dx: 16, dy: -38); p.handBack = CGVector(dx: -16, dy: -38)
                 p.footBack = CGVector(dx: -12, dy: 50); p.footFront = CGVector(dx: 12, dy: 50)
                 p.head = -10
             }
-        case .idle: // coffee break, sipping every 5 seconds
-            let ph = cyc(5)
+        case .moonwalk: // glides backwards, then spins
+            let ph = cyc(lt, 4)
+            if ph < 0.85 {
+                let k = ph / 0.85
+                p.hip = CGPoint(x: 165 - k * 100, y: standY)
+                let step = smooth(0.5 + 0.5 * sin(lt * 2 * .pi / 0.9))
+                p.footFront = CGVector(dx: 8 - 14 * step, dy: 50 - 5 * (1 - step))
+                p.footBack = CGVector(dx: -6 + 14 * step, dy: 50 - 5 * step)
+                p.torso = -4; p.head = sin(lt * 7) * 4
+            } else {
+                let k = (ph - 0.85) / 0.15
+                p.hip = CGPoint(x: 65 + k * 100, y: standY - sin(k * .pi) * 6)
+                p.facing = cos(k * 2 * .pi)
+                p.footFront = CGVector(dx: 2, dy: 50); p.footBack = CGVector(dx: -2, dy: 46)
+            }
+            p.handFront = CGVector(dx: 16, dy: 12); p.handBack = CGVector(dx: -12, dy: 26)
+        case .dab:
+            let side: Double = Int(lt / 0.8) % 2 == 0 ? 1 : -1
+            let hop = abs(sin(lt * .pi / 0.8)) * 5
+            p.facing = side
+            p.hip = CGPoint(x: 110, y: standY - hop)
+            p.handBack = CGVector(dx: -32, dy: -24)
+            p.handFront = CGVector(dx: -8, dy: -14)
+            p.head = -34
+            p.torso = -6
+            p.footBack = CGVector(dx: -10, dy: 50 - hop); p.footFront = CGVector(dx: 12, dy: 50 - hop)
+        case .coffee:
+            let ph = cyc(lt, 5)
             let up = ph < 0.12 ? ph / 0.12 : ph < 0.34 ? 1 : ph < 0.46 ? 1 - (ph - 0.34) / 0.12 : 0
             let k = smooth(up)
-            p.hip = CGPoint(x: 104, y: standY + sin(t * 1.4) * 0.8)
+            p.hip = CGPoint(x: 104, y: standY + sin(lt * 1.4) * 0.8)
             p.handFront = CGVector(dx: 14 - 4 * k, dy: 24 - 36 * k)
-            p.handBack = CGVector(dx: -8, dy: 30)     // hand on the hip
+            p.handBack = CGVector(dx: -8, dy: 30)
             p.head = -14 * k
             p.footBack = CGVector(dx: -8, dy: 50); p.footFront = CGVector(dx: 12, dy: 50)
-        case .sleeping: // lying on the floor, head on the pillow
-            p.hip = CGPoint(x: 98, y: G - 7 - sin(t * 1.3) * 0.8)
+        case .juggle:
+            let beat = lt * 2 * .pi * 1.2
+            p.hip = CGPoint(x: 108, y: standY)
+            p.handFront = CGVector(dx: 18, dy: 16 + sin(beat) * 5)
+            p.handBack = CGVector(dx: 2, dy: 16 + sin(beat + .pi) * 5)
+            p.head = -18
+        case .pushups:
+            let k = 0.5 - 0.5 * cos(lt * 2 * .pi / 1.4)       // 0 = arms straight, 1 = down
+            let r = 72 + 10 * k
+            p.rotation = r
+            p.hip = CGPoint(x: 112, y: G - 16 + 4 * k)
+            let rr = r * .pi / 180
+            let shoulderW = CGPoint(x: p.hip.x + 34 * sin(rr), y: p.hip.y - 34 * cos(rr))
+            let toHand = CGVector(dx: 2, dy: G - 1 - shoulderW.y)
+            // world -> local (undo the body rotation)
+            let local = CGVector(dx: toHand.dx * cos(-rr) - toHand.dy * sin(-rr), dy: toHand.dx * sin(-rr) + toHand.dy * cos(-rr))
+            p.handFront = local; p.handBack = CGVector(dx: local.dx - 1, dy: local.dy + 2)
+            p.footFront = CGVector(dx: 0, dy: 52); p.footBack = CGVector(dx: 2, dy: 52)
+            p.head = -20
+        case .dance:
+            let beat = cyc(lt, 1)
+            let up = smooth(beat < 0.5 ? beat / 0.5 : 1 - (beat - 0.5) / 0.5)
+            p.hip = CGPoint(x: 110 + sin(lt * 2 * .pi) * 7, y: standY + abs(sin(lt * 2 * .pi)) * 4)
+            p.torso = sin(lt * 2 * .pi) * 8
+            p.handFront = CGVector(dx: 18 - 26 * (1 - up), dy: -36 + 62 * (1 - up))
+            p.handBack = CGVector(dx: -8, dy: 30)
+            p.footFront = CGVector(dx: 12, dy: 48 - abs(sin(lt * 2 * .pi)) * 6)
+            p.footBack = CGVector(dx: -10, dy: 50)
+            p.head = sin(lt * 4 * .pi) * 8
+        case .kickups:
+            let kick = pow(max(0, cos(lt * 2 * .pi / 0.9)), 3)
+            p.hip = CGPoint(x: 100, y: standY)
+            p.footFront = CGVector(dx: 10 + 10 * kick, dy: 50 - 22 * kick)
+            p.footBack = CGVector(dx: -8, dy: 50)
+            p.handFront = CGVector(dx: 22, dy: 10); p.handBack = CGVector(dx: -22, dy: 10)
+            p.head = 16
+        case .sleep:
+            p.hip = CGPoint(x: 98, y: G - 7 - sin(lt * 1.3) * 0.8)
             p.rotation = -90
-            p.head = 0
             p.footBack = CGVector(dx: 16, dy: 46); p.footFront = CGVector(dx: 22, dy: 44)
             p.handFront = CGVector(dx: 14, dy: 16); p.handBack = CGVector(dx: 10, dy: 20)
-        case .oops: // knocked down, sitting dazed
+        case .dazed:
             p.hip = CGPoint(x: 100, y: G - 6)
-            p.torso = -18 + sin(t * 2.5) * 6
-            p.head = sin(t * 3) * 10
+            p.torso = -18 + sin(lt * 2.5) * 6
+            p.head = sin(lt * 3) * 10
             p.footFront = CGVector(dx: 44, dy: 4); p.footBack = CGVector(dx: 36, dy: 2)
             p.handBack = CGVector(dx: -18, dy: 34); p.handFront = CGVector(dx: -10, dy: 34)
+        case .bananaSlip:
+            let ph = cyc(lt, 3.6)
+            if ph < 0.25 { // strolling
+                p.hip = CGPoint(x: 58 + ph / 0.25 * 44, y: standY)
+                walk(9, stride: 11)
+                p.handFront = CGVector(dx: 6 + sin(lt * 9) * 8, dy: 34); p.handBack = CGVector(dx: -6 - sin(lt * 9) * 8, dy: 34)
+            } else if ph < 0.36 { // whoops! feet fly up
+                let k = smooth((ph - 0.25) / 0.11)
+                p.hip = CGPoint(x: 104, y: standY - 14 * k)
+                p.rotation = -55 * k
+                p.footFront = CGVector(dx: 40 * k + 8, dy: 50 - 40 * k); p.footBack = CGVector(dx: 30 * k, dy: 50 - 34 * k)
+                p.handFront = CGVector(dx: 20, dy: -30); p.handBack = CGVector(dx: -20, dy: -30)
+            } else if ph < 0.46 { // thud
+                let k = smooth((ph - 0.36) / 0.1)
+                p.hip = CGPoint(x: 104, y: standY - 14 + (G - 7 - standY + 14) * k)
+                p.rotation = -55 - 35 * k
+                p.footFront = CGVector(dx: 18, dy: 46); p.footBack = CGVector(dx: 12, dy: 48)
+                p.handFront = CGVector(dx: 20, dy: -20); p.handBack = CGVector(dx: -18, dy: -18)
+            } else if ph < 0.85 { // lying there
+                p.hip = CGPoint(x: 104, y: G - 7)
+                p.rotation = -90
+                p.footFront = CGVector(dx: 14 + sin(lt * 10) * 3, dy: 46); p.footBack = CGVector(dx: 10, dy: 48)
+                p.handFront = CGVector(dx: 18, dy: 6); p.handBack = CGVector(dx: -16, dy: 8)
+            } else { // gets up, walks back
+                let k = smooth((ph - 0.85) / 0.15)
+                p.hip = CGPoint(x: 104 - 46 * k, y: G - 7 - (G - 7 - standY) * k)
+                p.rotation = -90 * (1 - k)
+                p.facing = 1
+                walk(9, stride: 8 * k)
+            }
+        case .tableFlip:
+            let ph = cyc(lt, 4)
+            p.hip = CGPoint(x: 110, y: standY)
+            if ph < 0.3 { // fuming
+                p.hip.x += sin(lt * 40) * 1.2
+                p.handFront = CGVector(dx: 12, dy: 16); p.handBack = CGVector(dx: 4, dy: 18)
+                p.head = 6
+            } else if ph < 0.4 { // grabs the edge
+                p.torso = 16
+                p.handFront = CGVector(dx: 26, dy: 30); p.handBack = CGVector(dx: 22, dy: 32)
+            } else { // (╯°□°)╯
+                p.torso = -6
+                p.handFront = CGVector(dx: 18, dy: -32); p.handBack = CGVector(dx: -10, dy: -34)
+                p.head = -10
+            }
+            p.footBack = CGVector(dx: -12, dy: 49); p.footFront = CGVector(dx: 12, dy: 49)
+        case .anvil:
+            let ph = cyc(lt, 3.4)
+            p.hip = CGPoint(x: 112, y: standY)
+            if ph < 0.3 {
+                p.head = -26
+                p.handFront = CGVector(dx: 10, dy: 30); p.handBack = CGVector(dx: -8, dy: 30)
+            } else if ph < 0.75 {
+                p.squash = 0.32
+                p.handFront = CGVector(dx: 22, dy: 20); p.handBack = CGVector(dx: -22, dy: 20)
+                p.footFront = CGVector(dx: 18, dy: 48); p.footBack = CGVector(dx: -18, dy: 48)
+            } else if ph < 0.85 {
+                let k = (ph - 0.75) / 0.1
+                p.squash = 0.32 + (1.25 - 0.32) * smooth(k)
+                p.handFront = CGVector(dx: 16, dy: -30); p.handBack = CGVector(dx: -16, dy: -30)
+            } else {
+                p.head = sin(lt * 6) * 10
+                p.handFront = CGVector(dx: 6, dy: 32); p.handBack = CGVector(dx: -6, dy: 32)
+            }
         }
         return p
     }
 
     // MARK: effects
 
-    private func drawEffects(_ ctx: inout GraphicsContext, _ p: StickPose) {
+    private func drawEffects(_ ctx: inout GraphicsContext, _ p: StickPose, _ gag: Gag, _ lt: Double) {
+        let G = Self.ground
         let sk = skeleton(p)
         let head = world(sk.head, p)
-        func text(_ s: String, _ at: CGPoint, size: CGFloat, color: Color) {
-            ctx.draw(Text(s).font(.system(size: size, weight: .heavy, design: .rounded)).foregroundColor(color), at: at)
+        func text(_ s: String, _ at: CGPoint, size: CGFloat, color: Color, weight: Font.Weight = .heavy) {
+            ctx.draw(Text(s).font(.system(size: size, weight: weight, design: .rounded)).foregroundColor(color), at: at)
         }
-        switch activity {
-        case .coding:
+        func steam() {
+            for i in 0..<3 {
+                let ph = (t * 1.4 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                let r = 3 + ph * 5
+                ctx.fill(Path(ellipseIn: CGRect(x: head.x - 6 + CGFloat(i) * 6 - r, y: head.y - 16 - ph * 26 - r, width: r * 2, height: r * 2)),
+                         with: .color(.gray.opacity(0.45 * (1 - ph))))
+            }
+        }
+        func notes() {
+            for i in 0..<3 {
+                let ph = (t * 0.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                text(["♪", "♫", "♪"][i], CGPoint(x: head.x + 16 + CGFloat(i) * 10 + CGFloat(sin(t * 3 + Double(i))) * 5, y: head.y - 10 - ph * 40),
+                     size: 12, color: accent.opacity(1 - ph))
+            }
+        }
+        func stars(around c: CGPoint) {
+            for i in 0..<3 {
+                let a = t * 4 + Double(i) * 2 * .pi / 3
+                text("★", CGPoint(x: c.x + cos(a) * 16, y: c.y + sin(a) * 5), size: 9, color: .yellow)
+            }
+        }
+
+        switch gag {
+        case .typing:
             for i in 0..<4 {
                 let ph = (t * 0.8 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1)
                 ctx.draw(Text(["{ }", "</>", "=>", ";"][i]).font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundColor(accent.opacity(1 - ph)), at: CGPoint(x: 170 + CGFloat(i - 2) * 12, y: 100 - ph * 50))
             }
-        case .running: // speed lines + dust
+        case .furiousTyping:
+            steam()
+            for i in 0..<5 { // keys flying off the keyboard
+                let ph = (t * 1.6 + Double(i) / 5).truncatingRemainder(dividingBy: 1)
+                let dir = Double(i) - 2
+                text(["#", "@", "%", "&", "!"][i], CGPoint(x: 162 + dir * 9 * ph * 4, y: 132 - sin(ph * .pi) * 44 + ph * 10),
+                     size: 9, color: [Color.red, .orange, .purple, .blue, .pink][i].opacity(1 - ph), weight: .black)
+            }
+            text("💢", CGPoint(x: head.x + 12, y: head.y - 12), size: 10, color: .red)
+        case .sprint:
             for i in 0..<4 {
                 let ph = (t * 3 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1)
                 var l = Path()
@@ -565,45 +962,94 @@ struct StickScene: View {
             for i in 0..<3 {
                 let ph = (t * 2 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
                 let r = 3 + ph * 6
-                ctx.fill(Path(ellipseIn: CGRect(x: p.hip.x - 20 - ph * 30 - r, y: Self.ground - 4 - ph * 6 - r, width: r * 2, height: r * 2)),
+                ctx.fill(Path(ellipseIn: CGRect(x: p.hip.x - 20 - ph * 30 - r, y: G - 4 - ph * 6 - r, width: r * 2, height: r * 2)),
                          with: .color(.gray.opacity(0.3 * (1 - ph))))
             }
-        case .building: // sparks at the moment of impact
-            let ph = (t * 1.0).truncatingRemainder(dividingBy: 1)
+        case .hamsterWheel:
+            let drop = (t * 1.5).truncatingRemainder(dividingBy: 1)
+            text("💦", CGPoint(x: head.x - 14 - drop * 8, y: head.y - 4 + drop * 10), size: 8, color: .cyan)
+        case .hammer:
+            let ph = cyc(lt, 1)
             if ph > 0.52 && ph < 0.7 {
                 let k = (ph - 0.52) / 0.18
                 for i in 0..<6 {
                     let a = -Double.pi / 2 + (Double(i) - 2.5) * 0.4
-                    let c = CGPoint(x: 168, y: Self.ground - 30)
+                    let c = CGPoint(x: 168, y: G - 30)
                     var s = Path()
                     s.move(to: CGPoint(x: c.x + cos(a) * 4 * k, y: c.y + sin(a) * 4 * k))
                     s.addLine(to: CGPoint(x: c.x + cos(a) * 14 * k, y: c.y + sin(a) * 14 * k))
                     ctx.stroke(s, with: .color(.orange.opacity(1 - k)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 }
             }
-        case .thinking:
-            let dots = Int(t * 3) % 4
-            ctx.fill(Path(ellipseIn: CGRect(x: head.x + 12, y: head.y - 20, width: 5, height: 5)), with: .color(.gray.opacity(0.5)))
-            let cloud = CGRect(x: head.x + 16, y: head.y - 44, width: 34, height: 20)
-            ctx.fill(Path(roundedRect: cloud, cornerRadius: 10), with: .color(.white))
-            ctx.stroke(Path(roundedRect: cloud, cornerRadius: 10), with: .color(.gray.opacity(0.5)), lineWidth: 1.5)
-            for i in 0..<3 {
-                ctx.fill(Path(ellipseIn: CGRect(x: cloud.minX + 7 + CGFloat(i) * 8, y: cloud.midY - 2.5, width: 5, height: 5)),
-                         with: .color(accent.opacity(dots > i ? 1 : 0.25)))
+        case .bugSwat:
+            let ph = cyc(lt, 1.6)
+            if ph > 0.6 && ph < 0.9 {
+                let hand = world(sk.handF, p)
+                text("whiff!", CGPoint(x: hand.x + 4, y: G - 26 - (ph - 0.6) * 30), size: 11, color: .gray.opacity(1 - (ph - 0.6) / 0.3))
             }
-        case .delegating: // plane flying off after the throw
-            let ph = (t / 2).truncatingRemainder(dividingBy: 1)
+        case .pacing:
+            thoughtCloud(&ctx, head)
+        case .lightbulb:
+            let ph = cyc(lt, 4.5)
+            if ph < 0.55 {
+                text("?", CGPoint(x: head.x + 16, y: head.y - 18 + CGFloat(sin(t * 4)) * 2), size: 14, color: .gray)
+            } else {
+                let pop = min(1, (ph - 0.55) / 0.06)
+                let c = CGPoint(x: head.x, y: head.y - 30)
+                var glow = ctx
+                glow.addFilter(.blur(radius: 6))
+                glow.fill(Path(ellipseIn: CGRect(x: c.x - 14, y: c.y - 14, width: 28, height: 28)), with: .color(.yellow.opacity(0.6 * pop)))
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 8 * pop, y: c.y - 9 * pop, width: 16 * pop, height: 16 * pop)), with: .color(.yellow))
+                ctx.fill(Path(roundedRect: CGRect(x: c.x - 4, y: c.y + 6, width: 8, height: 5), cornerRadius: 1), with: .color(.gray))
+                for i in 0..<8 {
+                    let a = Double(i) * .pi / 4
+                    var ray = Path()
+                    ray.move(to: CGPoint(x: c.x + cos(a) * 12, y: c.y + sin(a) * 12)); ray.addLine(to: CGPoint(x: c.x + cos(a) * 18 * pop, y: c.y + sin(a) * 18 * pop))
+                    ctx.stroke(ray, with: .color(.orange.opacity(pop)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                }
+                if ph < 0.75 { text("ding!", CGPoint(x: c.x + 30, y: c.y - 4), size: 11, color: .orange) }
+            }
+        case .meditate:
+            let pulse = 0.5 + 0.5 * sin(t * 2)
+            ctx.stroke(Path(ellipseIn: CGRect(x: p.hip.x - 34 - pulse * 4, y: p.hip.y - 60 - pulse * 4, width: 68 + pulse * 8, height: 84 + pulse * 8)),
+                       with: .color(accent.opacity(0.25 + 0.2 * pulse)), lineWidth: 2)
+            text("om", CGPoint(x: head.x + 22, y: head.y - 20 - CGFloat(pulse) * 4), size: 11, color: accent.opacity(0.8), weight: .semibold)
+        case .planeThrow:
+            let ph = cyc(lt, 2)
             if ph >= 0.5 {
                 let k = (ph - 0.5) / 0.5
                 let start = world(sk.handF, p)
                 var g = ctx
                 drawPlane(&g, at: CGPoint(x: start.x + k * 110, y: start.y - k * 60 + sin(k * 6) * 6), angle: -20 + sin(k * 6) * 10)
             }
-        case .asking:
+        case .megaphone:
+            let mouth = world(CGPoint(x: sk.head.x + 30, y: sk.head.y + 3), p)
+            for i in 0..<3 {
+                let ph = (t * 1.5 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                var arc = Path()
+                arc.addArc(center: mouth, radius: 6 + ph * 34, startAngle: .degrees(-35), endAngle: .degrees(35), clockwise: false)
+                ctx.stroke(arc, with: .color(accent.opacity(1 - ph)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            }
+            text(Int(t * 1.2) % 2 == 0 ? "GO GO!" : "HELP!", CGPoint(x: mouth.x + 40, y: mouth.y - 24), size: 12, color: .red)
+        case .waveAsk:
             text("?", CGPoint(x: head.x + 22, y: head.y - 26 + CGFloat(sin(t * 5)) * 3), size: 26, color: accent)
-        case .listening:
-            text("!", CGPoint(x: head.x, y: head.y - 30 + CGFloat(sin(t * 6)) * 2), size: 26, color: .orange)
-        case .explaining:
+        case .knockScreen:
+            let ph = cyc(lt, 3.4)
+            if ph > 0.25 && ph < 0.85 {
+                let hand = world(sk.handF, p)
+                let hit = abs(sin(lt * 11))
+                if hit > 0.85 {
+                    for i in 0..<5 { // little cracks on the "glass"
+                        let a = Double(i) * 1.26 + 0.3
+                        var c = Path()
+                        c.move(to: CGPoint(x: hand.x + 10, y: hand.y))
+                        c.addLine(to: CGPoint(x: hand.x + 10 + cos(a) * 14, y: hand.y + sin(a) * 14))
+                        ctx.stroke(c, with: .color(.gray.opacity(0.7)), lineWidth: 1)
+                    }
+                }
+                text(Int(lt * 2) % 2 == 0 ? "knock" : "knock!", CGPoint(x: hand.x + 34, y: hand.y - 18), size: 12, color: accent)
+            }
+        case .explain:
             for i in 0..<3 {
                 var l = Path()
                 let y = head.y - 8 + CGFloat(i) * 6
@@ -611,33 +1057,133 @@ struct StickScene: View {
                 l.move(to: CGPoint(x: head.x + 16, y: y)); l.addLine(to: CGPoint(x: head.x + 16 + w, y: y - 2))
                 ctx.stroke(l, with: .color(accent.opacity(0.8)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
             }
-        case .done:
-            for i in 0..<18 {
-                let seed = Double(i) * 12.9898
-                let ph = (t * 0.5 + fract(sin(seed) * 437.5)).truncatingRemainder(dividingBy: 1)
-                var g = ctx
-                g.translateBy(x: 14 + fract(sin(seed * 1.7) * 921.3) * 212, y: 12 + ph * 160)
-                g.rotate(by: .degrees(ph * 720 + Double(i) * 40))
-                g.fill(Path(CGRect(x: -2.5, y: -4, width: 5, height: 8)),
-                       with: .color([Color.yellow, .pink, .cyan, .green, .orange][i % 5].opacity(1 - ph * 0.5)))
+        case .startled:
+            text("!", CGPoint(x: head.x, y: head.y - 30 + CGFloat(sin(t * 6)) * 2), size: 26, color: .orange)
+        case .backflip, .dab:
+            confetti(&ctx)
+            if gag == .dab { text("✨", CGPoint(x: head.x - 26 * p.facing, y: head.y - 26), size: 14, color: .yellow) }
+        case .moonwalk, .dance:
+            notes()
+            if gag == .dance {
+                for i in 0..<6 {
+                    let a = t * 1.5 + Double(i)
+                    ctx.fill(Path(ellipseIn: CGRect(x: 120 + cos(a) * 90, y: 60 + sin(a * 1.3) * 40, width: 5, height: 5)),
+                             with: .color([Color.pink, .cyan, .yellow, .purple, .green, .orange][i].opacity(0.7)))
+                }
             }
-        case .sleeping:
+        case .juggle:
+            let hb = world(sk.handB, p), hf = world(sk.handF, p)
+            for i in 0..<3 {
+                let ph = fract(t * 0.75 + Double(i) / 3)
+                let pos: CGPoint
+                if ph < 0.5 {
+                    let k = ph / 0.5
+                    pos = CGPoint(x: hb.x + (hf.x - hb.x) * k, y: hb.y + (hf.y - hb.y) * k - sin(k * .pi) * 58)
+                } else {
+                    let k = (ph - 0.5) / 0.5
+                    pos = CGPoint(x: hf.x + (hb.x - hf.x) * k, y: hf.y + (hb.y - hf.y) * k - sin(k * .pi) * 16)
+                }
+                ctx.fill(Path(ellipseIn: CGRect(x: pos.x - 4.5, y: pos.y - 9, width: 9, height: 9)), with: .color([Color.red, .blue, .orange][i]))
+            }
+        case .pushups:
+            let count = Int(lt / 1.4) + 1
+            text("\(count)", CGPoint(x: 112, y: G - 70), size: 22, color: accent)
+            text("💦", CGPoint(x: head.x + 6, y: head.y - 14), size: 8, color: .cyan)
+        case .kickups:
+            let foot = world(sk.footF, p)
+            let bounce = abs(sin(lt * .pi / 0.9))
+            let c = CGPoint(x: foot.x + 6, y: G - 26 - bounce * 46)
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14)), with: .color(.white))
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14)), with: .color(ink), lineWidth: 1.5)
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5)), with: .color(ink))
+        case .coffee:
+            break
+        case .sleep:
             for i in 0..<3 {
                 let ph = (t * 0.33 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
                 text("z", CGPoint(x: head.x + 10 + ph * 26, y: head.y - 14 - ph * 40), size: 10 + ph * 10, color: .gray.opacity(1 - ph))
             }
-        case .oops: // stars circling the head + sweat drop
-            for i in 0..<3 {
-                let a = t * 4 + Double(i) * 2 * .pi / 3
-                let c = CGPoint(x: head.x + cos(a) * 16, y: head.y - 14 + sin(a) * 5)
-                text("★", c, size: 9, color: .yellow)
+            // snot bubble: grows, then pops
+            let ph = cyc(lt, 3)
+            let c = CGPoint(x: head.x + 3, y: head.y - 12)
+            if ph < 0.85 {
+                let r = 2 + ph / 0.85 * 8
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r * 2, width: r * 2, height: r * 2)), with: .color(.cyan.opacity(0.25)))
+                ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r * 2, width: r * 2, height: r * 2)), with: .color(.cyan.opacity(0.6)), lineWidth: 1)
+            } else {
+                text("pop", CGPoint(x: c.x + 8, y: c.y - 14), size: 9, color: .cyan)
             }
+        case .dazed:
+            stars(around: CGPoint(x: head.x, y: head.y - 14))
             let drop = (t * 1.2).truncatingRemainder(dividingBy: 1)
             text("💧", CGPoint(x: head.x - 14, y: head.y - 4 + drop * 10), size: 8, color: .cyan)
+        case .bananaSlip:
+            let ph = cyc(lt, 3.6)
+            if ph > 0.25 && ph < 0.4 { text("whoa!", CGPoint(x: head.x + 18, y: head.y - 20), size: 11, color: .orange) }
+            if ph > 0.44 && ph < 0.6 { text("THUD", CGPoint(x: p.hip.x + 10, y: G - 30), size: 13, color: .gray) }
+            if ph > 0.46 && ph < 0.85 { stars(around: CGPoint(x: head.x, y: head.y - 10)) }
+        case .tableFlip:
+            let ph = cyc(lt, 4)
+            if ph < 0.3 { steam() }
+            if ph > 0.42 {
+                text("(╯°□°)╯︵ ┻━┻", CGPoint(x: 120, y: 26), size: 13, color: .red.opacity(min(1, (ph - 0.42) / 0.1)), weight: .bold)
+            }
+        case .anvil:
+            let ph = cyc(lt, 3.4)
+            let headTop = CGPoint(x: p.hip.x, y: G - 50 - 38 - 24)
+            if ph < 0.3 { // falling, with a growing shadow and a whistle
+                let k = ph / 0.3
+                let y = -30 + (headTop.y + 30) * k * k
+                drawAnvil(&ctx, CGPoint(x: headTop.x, y: y))
+                ctx.fill(Path(ellipseIn: CGRect(x: headTop.x - 10 - 12 * k, y: G - 3, width: 20 + 24 * k, height: 6)), with: .color(.black.opacity(0.1 + 0.15 * k)))
+                text("!", CGPoint(x: head.x + 18, y: head.y - 16), size: 16, color: .orange)
+            } else if ph < 0.75 { // squashed under it
+                drawAnvil(&ctx, CGPoint(x: p.hip.x, y: G - 30))
+                stars(around: CGPoint(x: p.hip.x, y: G - 44))
+                if ph < 0.42 { text("BONK", CGPoint(x: p.hip.x + 40, y: G - 50), size: 14, color: .red) }
+            } else if ph < 0.9 { // anvil falls off to the side
+                let k = (ph - 0.75) / 0.15
+                drawAnvil(&ctx, CGPoint(x: p.hip.x + 30 + k * 30, y: G - 30 + k * 18))
+            } else {
+                drawAnvil(&ctx, CGPoint(x: p.hip.x + 60, y: G - 12))
+            }
         default:
             break
         }
     }
 
-    private func fract(_ x: Double) -> Double { x - floor(x) }
+    private func thoughtCloud(_ ctx: inout GraphicsContext, _ head: CGPoint) {
+        let dots = Int(t * 3) % 4
+        ctx.fill(Path(ellipseIn: CGRect(x: head.x + 12, y: head.y - 20, width: 5, height: 5)), with: .color(.gray.opacity(0.5)))
+        let cloud = CGRect(x: head.x + 16, y: head.y - 44, width: 34, height: 20)
+        ctx.fill(Path(roundedRect: cloud, cornerRadius: 10), with: .color(.white))
+        ctx.stroke(Path(roundedRect: cloud, cornerRadius: 10), with: .color(.gray.opacity(0.5)), lineWidth: 1.5)
+        for i in 0..<3 {
+            ctx.fill(Path(ellipseIn: CGRect(x: cloud.minX + 7 + CGFloat(i) * 8, y: cloud.midY - 2.5, width: 5, height: 5)),
+                     with: .color(accent.opacity(dots > i ? 1 : 0.25)))
+        }
+    }
+
+    private func confetti(_ ctx: inout GraphicsContext) {
+        for i in 0..<18 {
+            let seed = Double(i) * 12.9898
+            let ph = (t * 0.5 + fract(sin(seed) * 437.5)).truncatingRemainder(dividingBy: 1)
+            var g = ctx
+            g.translateBy(x: 14 + fract(sin(seed * 1.7) * 921.3) * 212, y: 12 + ph * 160)
+            g.rotate(by: .degrees(ph * 720 + Double(i) * 40))
+            g.fill(Path(CGRect(x: -2.5, y: -4, width: 5, height: 8)),
+                   with: .color([Color.yellow, .pink, .cyan, .green, .orange][i % 5].opacity(1 - ph * 0.5)))
+        }
+    }
+
+    private func drawAnvil(_ ctx: inout GraphicsContext, _ c: CGPoint) {
+        var a = Path()
+        a.move(to: CGPoint(x: c.x - 18, y: c.y - 12)); a.addLine(to: CGPoint(x: c.x + 20, y: c.y - 12))
+        a.addLine(to: CGPoint(x: c.x + 12, y: c.y - 4)); a.addLine(to: CGPoint(x: c.x + 8, y: c.y - 4))
+        a.addLine(to: CGPoint(x: c.x + 12, y: c.y + 10)); a.addLine(to: CGPoint(x: c.x - 12, y: c.y + 10))
+        a.addLine(to: CGPoint(x: c.x - 8, y: c.y - 4)); a.addLine(to: CGPoint(x: c.x - 18, y: c.y - 6)); a.closeSubpath()
+        ctx.fill(a, with: .color(Color(white: 0.3)))
+        ctx.stroke(a, with: .color(Color(white: 0.15)), lineWidth: 1.5)
+        ctx.draw(Text("1T").font(.system(size: 7, weight: .black)).foregroundColor(.white), at: CGPoint(x: c.x, y: c.y + 3))
+    }
 }
