@@ -29,6 +29,7 @@ struct MenuContent: View {
     @AppStorage("buddySize") private var buddySize = BuddySize.medium.rawValue
     @AppStorage("soundMode") private var soundMode = SoundEngine.Mode.keyMoments.rawValue
     @AppStorage("soundLevel") private var soundLevel = SoundEngine.Level.normal.rawValue
+    @AppStorage("autoDock") private var autoDock = true
 
     var body: some View {
         Text("\(watcher.activity.title): \(watcher.detail)")
@@ -57,6 +58,7 @@ struct MenuContent: View {
         Button("Show / Hide Buddy") { delegate.toggleBuddy() }
             .keyboardShortcut("b")
         Button("Move Buddy to Corner") { delegate.resetPosition() }
+        Toggle("Tuck Away When Asleep", isOn: $autoDock)
         Toggle("Launch at Login", isOn: Binding(get: { LaunchAtLogin.isOn }, set: { LaunchAtLogin.set($0) }))
         Divider()
         Picker("Avatar", selection: $avatar) {
@@ -105,6 +107,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var noNap: NSObjectProtocol?
     private var lastSoundAt = Date.distantPast
     private var lastSoundFor: [Activity: Date] = [:]
+    // tucking away to the screen edge
+    private var savedOrigin: NSPoint?
+    private var dockedByUser = false
+    private var calmFor = 0            // seconds the buddy has been asleep and not under the mouse
+    private var dockTimer: Timer?
+    private var autoDock: Bool { UserDefaults.standard.object(forKey: "autoDock") as? Bool ?? true }
 
     private var soundMode: SoundEngine.Mode {
         SoundEngine.Mode(rawValue: UserDefaults.standard.string(forKey: "soundMode") ?? "") ?? .keyMoments
@@ -253,7 +261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let host = DraggableHostingView(rootView: BuddyView(watcher: watcher, interaction: interaction))
         host.frame = NSRect(origin: .zero, size: size)
-        host.onHover = { [weak self] p in self?.interaction.hover(p) }
+        host.onHover = { [weak self] p in self?.hovered(p) }
+        host.canDrag = { [weak self] in self?.interaction.docked != true }
         host.onClick = { [weak self] p, count in self?.handleClick(at: p, count: count) }
         host.onRightClick = { [weak self] p in self?.contextMenu(at: p) }
         panel.contentView = host
@@ -268,6 +277,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.setFrameAutosaveName("AgentBuddyPanel")
         panel.orderFrontRegardless()
         self.panel = panel
+        startDocking()
+        if let shot = ProcessInfo.processInfo.environment["SELFTEST_DOCK"] {
+            // a timer, not a dispatch block, so window animations and delayed work keep running during the test
+            Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.dockSelfTest(shot) }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    /// Developer self-test (SELFTEST_DOCK=<png>): tuck away, snapshot, then rest the mouse on the tab.
+    @MainActor private func dockSelfTest(_ shot: String) {
+        guard let panel else { return }
+        let before = panel.frame.origin
+        dock(byUser: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        print("docked:", interaction.docked, "edge:", interaction.dockEdge == .trailing ? "right" : "left",
+              "origin:", NSStringFromPoint(before), "->", NSStringFromPoint(panel.frame.origin),
+              "screen maxX:", panel.screen?.visibleFrame.maxX ?? 0, "tab:", interaction.tabFrame.map(NSStringFromRect) ?? "none")
+        let r = ImageRenderer(content: BuddyView(watcher: watcher, interaction: interaction).background(Color(white: 0.8)))
+        r.scale = 2
+        if let img = r.nsImage, let tiff = img.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: shot))
+        }
+        for _ in 0..<7 { updateDock() }
+        print("stays tucked:", interaction.docked)
+        if let tab = interaction.tabFrame {
+            hovered(CGPoint(x: tab.midX, y: tab.midY))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            print("after hovering the tab: docked:", interaction.docked, "origin:", NSStringFromPoint(panel.frame.origin))
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // remember where the buddy really lives, not the tucked-away spot
+        if interaction.docked, let o = savedOrigin { panel?.setFrameOrigin(o) }
+    }
+
+    // MARK: Tucking away
+
+    private func startDocking() {
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.updateDock() }
+        RunLoop.main.add(t, forMode: .common)
+        dockTimer = t
+        // a new task (or, unless you tucked it away yourself, any work) brings it back out
+        watcher.$agents
+            .map { $0.mapValues(\.activity) }
+            .removeDuplicates()
+            .scan(([AgentID: Activity](), [AgentID: Activity]())) { ($0.1, $1) }
+            .dropFirst()
+            .sink { [weak self] old, new in
+                guard let self, self.interaction.docked else { return }
+                let newTask = new.contains { id, a in a == .listening && old[id] != .listening }
+                let working = new.contains { id, a in a.isBusy && old[id] != a }
+                if newTask { self.dockedByUser = false }
+                if newTask || (working && !self.dockedByUser) { self.undock() }
+            }
+            .store(in: &bag)
+        watcher.$isPreviewing.filter { $0 }.sink { [weak self] _ in
+            self?.dockedByUser = false
+            self?.undock()
+        }
+        .store(in: &bag)
+    }
+
+    /// Every second: tuck away once everyone has been asleep (or you tucked it away) and the mouse is elsewhere.
+    private func updateDock() {
+        guard let panel, panel.isVisible, !interaction.docked else { return }
+        let asleep = !watcher.isPreviewing && watcher.displayedAgents.agents.allSatisfy {
+            (watcher.agents[$0]?.activity ?? .sleeping) == .sleeping
+        }
+        let hovering = interaction.hoverAgent != nil || interaction.hoveringChip
+        let wants = (dockedByUser || (autoDock && asleep)) && !hovering
+        calmFor = wants ? calmFor + 1 : min(calmFor, 0)
+        if calmFor >= 5 { dock() }
+    }
+
+    private func hovered(_ p: CGPoint?) {
+        interaction.hover(p)
+        guard interaction.docked, interaction.hoveringTab else { return }
+        // open when the mouse rests on the tab for a moment (not when it just passes by)
+        let t = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
+            guard let self, self.interaction.docked, self.interaction.hoveringTab else { return }
+            self.undock()
+        }
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    func dock(byUser: Bool = false) {
+        if byUser { dockedByUser = true }
+        guard let panel, !interaction.docked, let screen = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        savedOrigin = panel.frame.origin
+        let trailing = panel.frame.midX >= screen.midX
+        interaction.dockEdge = trailing ? .trailing : .leading
+        interaction.docked = true
+        interaction.hover(nil)
+        let x = trailing ? screen.maxX - panel.frame.width : screen.minX
+        panel.setFrameOrigin(NSPoint(x: x, y: panel.frame.minY))
+    }
+
+    func undock() {
+        guard let panel, interaction.docked else { return }
+        if let o = savedOrigin { panel.setFrameOrigin(o) }
+        savedOrigin = nil
+        interaction.docked = false
+        calmFor = -4     // a few extra seconds to reach it with the mouse
     }
 
     /// Developer helper: one picture per stick-figure gag, at a moment that shows it well.
@@ -388,15 +504,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func toggleBuddy() {
         guard let panel else { return }
+        if interaction.docked { dockedByUser = false; undock(); panel.orderFrontRegardless(); return }
         panel.isVisible ? panel.orderOut(nil) : panel.orderFrontRegardless()
     }
 
     func showBuddy() {
+        dockedByUser = false
+        undock()
         panel?.orderFrontRegardless()
     }
 
     func resetPosition() {
         guard let panel else { return }
+        dockedByUser = false
+        undock()
+        savedOrigin = nil
         place(panel)
         panel.orderFrontRegardless()
     }
@@ -405,7 +527,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Click pokes the avatar (it reacts); double-click opens that agent's app.
     private func handleClick(at p: CGPoint, count: Int) {
-        if let closing = interaction.closeTarget(at: p) { watcher.dismiss(closing); return }
+        if interaction.docked {
+            if interaction.isOnTab(p) { dockedByUser = false; undock() }
+            return
+        }
+        if let closing = interaction.closeTarget(at: p) {
+            // the last character on stage tucks away instead of disappearing
+            if watcher.displayedAgents.agents.count <= 1 { dock(byUser: true) } else { watcher.dismiss(closing) }
+            return
+        }
         if interaction.isOnChip(p) {
             if watcher.displayedAgents.hidden > 0 { watcher.showAll() } else { watcher.collapse() }
             return
@@ -435,6 +565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Right-click menu: open apps, open the agent's project, and the buddy's own settings.
     private func contextMenu(at p: CGPoint) -> NSMenu {
         let menu = NSMenu()
+        calmFor = -10    // don't tuck away under an open menu
         let agent = interaction.agent(at: p) ?? watcher.lead
         let state = watcher.agents[agent] ?? AgentState()
         menu.addHeader("\(watcher.displayName(agent)) · \(state.activity.title)")
@@ -546,6 +677,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { await self?.updater.check(userInitiated: true) }
             })
         }
+        if !interaction.docked {
+            menu.addItem(ActionItem("Tuck Away to the Edge", symbol: "sidebar.right") { [weak self] in self?.dock(byUser: true) })
+        }
+        menu.addItem(ActionItem("Tuck Away When Asleep", checked: autoDock) { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.set(!self.autoDock, forKey: "autoDock")
+        })
         menu.addItem(ActionItem("Hide Buddy", symbol: "eye.slash") { [weak self] in self?.toggleBuddy() })
         menu.addItem(ActionItem("Quit Agent Buddy", symbol: "power") { NSApp.terminate(nil) })
         return menu
@@ -562,6 +700,7 @@ final class DraggableHostingView<Content: View>: NSHostingView<Content> {
     var onHover: ((CGPoint?) -> Void)?
     var onClick: ((CGPoint, Int) -> Void)?
     var onRightClick: ((CGPoint) -> NSMenu?)?
+    var canDrag: () -> Bool = { true }
     private var tracking: NSTrackingArea?
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -592,7 +731,7 @@ final class DraggableHostingView<Content: View>: NSHostingView<Content> {
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
             let now = NSEvent.mouseLocation
             let dx = now.x - start.x, dy = now.y - start.y
-            if dragged || hypot(dx, dy) > 3 {
+            if dragged || (hypot(dx, dy) > 3 && canDrag()) {
                 dragged = true
                 window.setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy))
             }

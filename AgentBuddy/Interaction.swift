@@ -16,6 +16,11 @@ final class Interaction: ObservableObject {
     var chipFrame: CGRect?                       // the "+N" / collapse chip
     /// The mouse is over the "+N" chip (shows the list of tucked-away sessions).
     @Published private(set) var hoveringChip = false
+    /// Tucked away: only a small tab at the screen edge is shown.
+    @Published var docked = false
+    @Published var dockEdge: HorizontalEdge = .trailing
+    @Published private(set) var hoveringTab = false
+    var tabFrame: CGRect?
 
     func agent(at p: CGPoint) -> AgentID? {
         columnFrames.first { $0.value.contains(p) }?.key ?? frames.first { $0.value.contains(p) }?.key
@@ -27,9 +32,17 @@ final class Interaction: ObservableObject {
 
     func isOnChip(_ p: CGPoint) -> Bool { chipFrame?.insetBy(dx: -3, dy: -3).contains(p) ?? false }
 
+    func isOnTab(_ p: CGPoint) -> Bool { docked && (tabFrame?.insetBy(dx: -4, dy: -4).contains(p) ?? false) }
+
     func hover(_ p: CGPoint?) {
         let onChip = p.map(isOnChip) ?? false
         if onChip != hoveringChip { hoveringChip = onChip }
+        let onTab = p.map(isOnTab) ?? false
+        if onTab != hoveringTab { hoveringTab = onTab }
+        if docked {
+            if hoverAgent != nil { hoverAgent = nil }
+            return
+        }
         guard let p, let a = agent(at: p) else {
             if hoverAgent != nil { hoverAgent = nil }
             return
@@ -66,6 +79,11 @@ struct CloseFramesKey: PreferenceKey {
 }
 
 struct ChipFrameKey: PreferenceKey {
+    static var defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) { value = nextValue() ?? value }
+}
+
+struct DockTabFrameKey: PreferenceKey {
     static var defaultValue: CGRect? = nil
     static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) { value = nextValue() ?? value }
 }

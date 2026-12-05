@@ -110,6 +110,10 @@ and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/
 ## Use
 - Drag the buddy anywhere; its position is remembered.
 - **Launch at Login:** from the right-click or menu-bar menu.
+- **Tucks away when asleep:** once every character has been asleep for a few seconds, the buddy slides into a small tab
+  on the nearest screen edge (a moon while asleep, or the activity's icon). Rest the mouse on the tab or click it to
+  bring it back; a new task brings it back by itself. The **×** on the last character tucks it away too (with several
+  characters, × closes that one). Turn it off with **Tuck Away When Asleep**.
 - **Updates:** Agent Buddy checks GitHub for a newer release at launch and every 6 hours and asks before installing
   (Install and Relaunch / Later / Skip This Version). It downloads the DMG, checks the app inside (same bundle ID, valid
   signature, same signing team), swaps itself and relaunches. Menu ▸ **Check for Updates…** checks now;

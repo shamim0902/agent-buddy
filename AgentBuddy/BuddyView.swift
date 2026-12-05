@@ -109,6 +109,65 @@ struct BuddyView: View {
     }
 
     var body: some View {
+        ZStack {
+            if interaction.docked {
+                dockTab.transition(.opacity.combined(with: .scale(scale: 0.6, anchor: interaction.dockEdge == .trailing ? .trailing : .leading)))
+            } else {
+                stage.transition(.opacity.combined(with: .scale(scale: 0.85, anchor: interaction.dockEdge == .trailing ? .bottomTrailing : .bottomLeading)))
+            }
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .animation(.spring(duration: 0.35), value: interaction.docked)
+    }
+
+    /// Tucked away: a small tab on the screen edge showing what the lead agent is doing.
+    private var dockTab: some View {
+        let a = (watcher.agents[watcher.lead] ?? AgentState()).activity
+        let count = watcher.visibleAgents.count
+        let trailing = interaction.dockEdge == .trailing
+        let hover = interaction.hoveringTab
+        let r: CGFloat = 13
+        return VStack(spacing: 5) {
+            Image(systemName: a == .sleeping ? "moon.zzz.fill" : a.symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(a == .sleeping ? Color(red: 0.72, green: 0.76, blue: 1) : a.color)
+                .symbolEffect(.breathe, isActive: a == .sleeping)
+            if count > 1 {
+                Text("\(count)")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            Image(systemName: trailing ? "chevron.compact.left" : "chevron.compact.right")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white.opacity(hover ? 0.95 : 0.45))
+        }
+        .frame(width: 32, height: count > 1 ? 80 : 64)
+        .background(
+            UnevenRoundedRectangle(topLeadingRadius: trailing ? r : 0, bottomLeadingRadius: trailing ? r : 0,
+                                   bottomTrailingRadius: trailing ? 0 : r, topTrailingRadius: trailing ? 0 : r,
+                                   style: .continuous)
+                .fill(Color(white: hover ? 0.22 : 0.16).opacity(0.95))
+                .overlay(
+                    UnevenRoundedRectangle(topLeadingRadius: trailing ? r : 0, bottomLeadingRadius: trailing ? r : 0,
+                                           bottomTrailingRadius: trailing ? 0 : r, topTrailingRadius: trailing ? 0 : r,
+                                           style: .continuous)
+                        .strokeBorder(.white.opacity(0.14), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.3), radius: 5, x: trailing ? -1 : 1, y: 2)
+        )
+        .help("Agent Buddy: hover to open")
+        .scaleEffect(hover ? 1.06 : 1, anchor: trailing ? .trailing : .leading)
+        .animation(.easeOut(duration: 0.15), value: hover)
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: DockTabFrameKey.self, value: geo.frame(in: .named("buddy")))
+        })
+        .padding(.bottom, 70)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: trailing ? .bottomTrailing : .bottomLeading)
+        .coordinateSpace(name: "buddy")
+        .onPreferenceChange(DockTabFrameKey.self) { interaction.tabFrame = $0 }
+    }
+
+    private var stage: some View {
         // the 3D cat animates itself; only the flat avatars need SwiftUI to redraw every frame
         TimelineView(.animation(minimumInterval: kind == .cat3d ? 1.0 : 1.0 / 30.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
