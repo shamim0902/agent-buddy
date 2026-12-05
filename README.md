@@ -94,7 +94,8 @@ Agent Buddy follows those files (read-only) and maps each step to an activity. F
 | Failed tool | Oops (× eyes, sweat drop) |
 | Final reply | All done! (jumping, confetti), then a coffee break, then sleep |
 
-No Claude Code or Codex settings are changed, and nothing leaves your Mac.
+No Claude Code or Codex settings are changed, and nothing about your work leaves your Mac. The only network request
+is the update check (GitHub's public "latest release" API), which can be turned off.
 
 ## Install
 1. Download [`AgentBuddy.dmg`](https://github.com/shamim0902/agent-buddy/releases/latest/download/AgentBuddy.dmg) from the latest release.
@@ -109,6 +110,10 @@ and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/
 ## Use
 - Drag the buddy anywhere; its position is remembered.
 - **Launch at Login:** from the right-click or menu-bar menu.
+- **Updates:** Agent Buddy checks GitHub for a newer release at launch and every 6 hours and asks before installing
+  (Install and Relaunch / Later / Skip This Version). It downloads the DMG, checks the app inside (same bundle ID, valid
+  signature, same signing team), swaps itself and relaunches. Menu ▸ **Check for Updates…** checks now;
+  **Check for Updates Automatically** turns the 6-hour check off. From a terminal: `AgentBuddy --update-now`.
 - **Size:** Small, Medium (default) or Large, from the right-click or menu-bar menu.
 - Menu bar icon: shows the current activity, **Show / Hide Buddy** (⌘B), **Move Buddy to Corner**, **Avatar** (Cat / Robot), **Cat Color**, **Quit**.
 - **See every animation:** menu bar ▸ **▶ Play All Animations** (about 4 s per pose), or **Show Pose ▸** to pick one. **● Back to Live** returns to following Claude (any real agent activity also ends the demo right away). You can also launch with `--demo`.
@@ -145,8 +150,9 @@ One-time setup for a release other Macs open without warnings:
    `xcrun notarytool store-credentials agentbuddy --apple-id <your Apple ID> --team-id <TEAM ID>`
 3. Release with `NOTARY_PROFILE=agentbuddy scripts/release.sh 1.1`: it notarizes and staples the DMG.
 
-Then publish it: `gh release create v1.1 dist/AgentBuddy.dmg --title "Agent Buddy 1.1"`. The website's download button
-always points at the newest release's DMG.
+Then publish it: `gh release create v1.1 dist/AgentBuddy.dmg --title "Agent Buddy 1.1" --notes "What's new…"`.
+The website's download button always points at the newest release's DMG, and installed copies find it within 6 hours
+(the release notes appear in the update prompt). Keep the asset named `AgentBuddy.dmg` and the tag `v<version>`.
 
 The website is `docs/index.html`, served by GitHub Pages from the `docs/` folder on `main`.
 
@@ -161,4 +167,5 @@ The website is `docs/index.html`, served by GitHub Pages from the `docs/` folder
 - `Interaction.swift`: mouse state (hover / pokes), opening apps and folders, menu helpers
 - `AgentBuddyApp.swift`: menu bar item, the floating window (drag, click, right-click menu), and when sounds play
 - `LaunchAtLogin.swift`: the Launch at Login switch (a macOS login item)
+- `UpdateChecker.swift`: checks GitHub releases every 6 hours, downloads, verifies and installs updates
 - `scripts/release.sh`: Release build, signing, DMG and notarization

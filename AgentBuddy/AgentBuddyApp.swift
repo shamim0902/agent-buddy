@@ -8,7 +8,7 @@ struct AgentBuddyApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(watcher: delegate.watcher, delegate: delegate)
+            MenuContent(watcher: delegate.watcher, updater: delegate.updater, delegate: delegate)
         } label: {
             MenuBarLabel(watcher: delegate.watcher)
         }
@@ -22,6 +22,7 @@ struct MenuBarLabel: View {
 
 struct MenuContent: View {
     @ObservedObject var watcher: SessionWatcher
+    @ObservedObject var updater: UpdateChecker
     let delegate: AppDelegate
     @AppStorage("avatarStyle") private var avatar = AvatarKind.cat3d.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
@@ -76,6 +77,18 @@ struct MenuContent: View {
         }
         .onChange(of: soundLevel) { _, _ in delegate.applyVolume(); delegate.sounds.play(.mew) }
         Divider()
+        if let r = updater.available {
+            Button("⬆︎ Update to \(r.version)…") { updater.promptToInstall(r) }
+        }
+        switch updater.state {
+        case .checking: Text("Checking for updates…")
+        case .downloading: Text("Downloading the update…")
+        case .installing: Text("Installing the update…")
+        default: Button("Check for Updates…") { Task { await updater.check(userInitiated: true) } }
+        }
+        Toggle("Check for Updates Automatically", isOn: Binding(get: { updater.automatic }, set: { updater.automatic = $0 }))
+        Text("Version \(updater.currentVersion)")
+        Divider()
         Button("Quit Agent Buddy") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -85,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let watcher = SessionWatcher()
     let interaction = Interaction()
     let sounds = SoundEngine()
+    let updater = UpdateChecker()
     private var panel: NSPanel?
     private var bag = Set<AnyCancellable>()
     /// Keeps macOS App Nap from freezing the buddy while it sits in the background.
@@ -163,8 +177,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if args.contains("--update-now") {
+            Task { await updater.updateNow() }
+            return
+        }
         watcher.start()
         startSounds()
+        updater.start()
         noNap = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
                                                       reason: "Agent Buddy shows live agent activity")
         // after sleep or screen lock, make sure the window catches up
@@ -518,6 +537,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             LaunchAtLogin.set(!LaunchAtLogin.isOn)
         })
         menu.addItem(ActionItem("Move to Corner", symbol: "arrow.down.right.square") { [weak self] in self?.resetPosition() })
+        if let r = MainActor.assumeIsolated({ updater.available }) {
+            menu.addItem(ActionItem("Update to \(r.version)…", symbol: "arrow.down.circle") { [weak self] in
+                Task { @MainActor in self?.updater.promptToInstall(r) }
+            })
+        } else {
+            menu.addItem(ActionItem("Check for Updates…", symbol: "arrow.triangle.2.circlepath") { [weak self] in
+                Task { await self?.updater.check(userInitiated: true) }
+            })
+        }
         menu.addItem(ActionItem("Hide Buddy", symbol: "eye.slash") { [weak self] in self?.toggleBuddy() })
         menu.addItem(ActionItem("Quit Agent Buddy", symbol: "power") { NSApp.terminate(nil) })
         return menu

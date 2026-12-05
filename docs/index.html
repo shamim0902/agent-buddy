@@ -191,8 +191,8 @@
         <p>Each running Claude Code or Codex session gets its own character with a name tag, its project and what it's doing.
           Double-click one to jump straight into that session.</p></div>
       <div class="card"><div class="emoji">🔒</div><h3>Private by design</h3>
-        <p>Reads local log files only. Nothing is sent anywhere, nothing in Claude Code or Codex is changed, and there's no
-          tracking of any kind.</p></div>
+        <p>Reads local log files only. Nothing about your work is sent anywhere, nothing in Claude Code or Codex is changed,
+          and there's no tracking of any kind.</p></div>
     </div>
   </div>
 </section>
@@ -315,6 +315,7 @@
       <tr><td>Cat Color</td><td>Orange, Gray, Black, Cream</td></tr>
       <tr><td>Sounds</td><td>Off, Key Moments (default), Every Action, plus Volume. Sounds are synthesized; coffee breaks are quiet.</td></tr>
       <tr><td>Launch at Login</td><td>Start Agent Buddy when you log in</td></tr>
+      <tr><td>Check for Updates…</td><td>Look for a new version now. <b>Check for Updates Automatically</b> (on by default) looks every 6 hours.</td></tr>
       <tr><td>Show / Hide Buddy</td><td><kbd>⌘</kbd> <kbd>B</kbd> from the menu bar menu</td></tr>
       <tr><td>Play All Animations</td><td>A demo of every pose; <b>Back to Live</b> returns to your agents</td></tr>
       <tr><td>Stick Shows</td><td>Fights, ping-pong, a karaoke duet, escaping the paper…</td></tr>
@@ -356,13 +357,19 @@
         (for example after unplugging a display).</p></details>
     <details><summary>Does it send my code or messages anywhere?</summary>
       <p>No. It only reads the local log files to know which step is happening, and shows the first words of your message in the
-        bubble. It makes no network requests.</p></details>
+        bubble. Its only network request is asking GitHub whether a newer version exists (at launch and every 6 hours), which
+        sends nothing about you or your work. Turn it off with menu ▸ <b>Check for Updates Automatically</b>.</p></details>
     <details><summary>Does it slow my Mac down?</summary>
       <p>No. It only checks logs that changed in the last few minutes, and slows its animation down while sleeping.</p></details>
     <details><summary>Does it work with Cursor, Copilot or other agents?</summary>
       <p>Not yet: Claude Code and Codex only.</p></details>
     <details><summary>How do I update?</summary>
-      <p>Download the latest DMG from this page and drag it into Applications again, replacing the old copy. Your settings are kept.</p></details>
+      <p>Agent Buddy updates itself. It checks for a new version when it starts and every 6 hours, and asks you:
+        click <b>Install and Relaunch</b> and it downloads the new version, replaces itself and reopens, with your settings kept.
+        You can also choose <b>Later</b> or <b>Skip This Version</b>, or check any time from the menu bar icon ▸
+        <b>Check for Updates…</b>.</p>
+      <p>Version 1.0 doesn't have the updater yet: to get it, download the latest DMG from this page once and drag it into
+        Applications, replacing the old copy.</p></details>
     <details><summary>How do I uninstall?</summary>
       <p>Menu bar icon ▸ <b>Quit Agent Buddy</b>, turn off <b>Launch at Login</b> first if you turned it on, then drag
         <code>/Applications/AgentBuddy.app</code> to the Trash. To also remove its settings:</p>
