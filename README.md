@@ -45,6 +45,14 @@ When both are working, they sit side by side; when only one is active, it gets t
 
 ![Claude and Codex side by side](docs/duo.png)
 
+## Mouse
+- **Hover** over a character: the stick figure turns to face your cursor and waves "hi!"; the 3D cat looks at your cursor with its ears up.
+- **Click** to poke it: the stick figure falls over ("ow!"), bounces ("boing!") or spins ("wheee!"); the cats blush and float hearts with a *mew*.
+- **Double-click** opens that agent's app (Claude for the Claude cat, Codex for the Codex cat).
+- **Drag** to move the buddy anywhere.
+- **Right-click** for a menu: open Claude or ChatGPT / Codex; open the agent's project folder in Finder, VS Code, Cursor,
+  Terminal, iTerm or Warp (only apps you have installed), copy its path; plus shows, poses, avatar, colour, sounds, hide and quit.
+
 ## How it works
 Claude Code writes every step of a session to `~/.claude/projects/**/*.jsonl`, and Codex to `~/.codex/sessions/YYYY/MM/DD/*.jsonl`.
 Agent Buddy follows those files (read-only) and maps each step to an activity. For Codex, shell commands are sorted by what they do:
@@ -91,4 +99,5 @@ Developer helper: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <f
 - `CatView.swift`: the flat cat, plus the animated laptop-screen art (also used as the 3D laptop's screen)
 - `BuddyView.swift`: the robot, the speech bubble, and the helper layout
 - `SoundEngine.swift`: the sound synthesizer and which sound plays for which activity
-- `AgentBuddyApp.swift`: menu bar item, the floating always-on-top window, and when sounds play
+- `Interaction.swift`: mouse state (hover / pokes), opening apps and folders, menu helpers
+- `AgentBuddyApp.swift`: menu bar item, the floating window (drag, click, right-click menu), and when sounds play
