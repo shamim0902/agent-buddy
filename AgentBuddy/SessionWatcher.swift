@@ -16,8 +16,21 @@ enum AgentKind: String, CaseIterable, Identifiable {
     }
 }
 
+/// One running agent session (each Claude Code / Codex session gets its own character).
+struct AgentID: Hashable, Identifiable {
+    let kind: AgentKind
+    let session: String
+    var id: String { kind.rawValue + ":" + session }
+    var name: String { kind.name }
+
+    static let demo = AgentID(kind: .claude, session: "demo")
+    static let placeholder = AgentID(kind: .claude, session: "waiting")
+}
+
 /// What one agent is doing right now.
 struct AgentState: Equatable {
+    var firstSeen = Date()              // keeps the characters in a stable order
+    var events = 0                      // sessions with only a ping or two are not shown
     var activity: Activity = .sleeping
     var detail = "Waiting for a task…"
     var project = ""
@@ -34,27 +47,37 @@ struct AgentState: Equatable {
 /// Codex (~/.codex/sessions/YYYY/MM/DD/*.jsonl) and publishes what each agent is doing.
 /// Read-only: it never changes any setting of either tool.
 final class SessionWatcher: ObservableObject {
-    @Published private(set) var agents: [AgentKind: AgentState] = [.claude: AgentState()]
+    @Published private(set) var agents: [AgentID: AgentState] = [:]
     /// True while showing the demo or a chosen pose instead of live activity.
     @Published private(set) var isPreviewing = false
     private var demoTimer: Timer?
 
     /// The agent that acted most recently (used for the menu bar).
-    var lead: AgentKind {
-        agents.max { $0.value.lastEvent < $1.value.lastEvent }?.key ?? .claude
+    var lead: AgentID {
+        agents.max { $0.value.lastEvent < $1.value.lastEvent }?.key ?? .placeholder
     }
     var activity: Activity { agents[lead]?.activity ?? .sleeping }
     var detail: String { agents[lead]?.detail ?? "" }
     var project: String { agents[lead]?.project ?? "" }
 
-    /// Agents to draw: those active in the last 20 minutes (Claude if none).
-    var visibleAgents: [AgentKind] {
-        if isPreviewing { return [.claude] }
-        let recent = AgentKind.allCases.filter {
-            guard let s = agents[$0] else { return false }
-            return Date().timeIntervalSince(s.lastEvent) < 20 * 60
-        }
+    /// Characters to draw: sessions active in the last 10 minutes (up to 4), oldest first.
+    var visibleAgents: [AgentID] {
+        if isPreviewing { return [.demo] }
+        let now = Date()
+        let recent = agents
+            .filter { $0.key != .demo && $0.value.events >= 3 && now.timeIntervalSince($0.value.lastEvent) < 10 * 60 }
+            .sorted { $0.value.lastEvent > $1.value.lastEvent }
+            .prefix(4)
+            .sorted { $0.value.firstSeen < $1.value.firstSeen }
+            .map(\.key)
         return recent.isEmpty ? [lead] : recent
+    }
+
+    /// "Claude", "Claude 2", "Codex", ... in the order the characters are shown.
+    func displayName(_ id: AgentID) -> String {
+        let same = visibleAgents.filter { $0.kind == id.kind }
+        guard same.count > 1, let i = same.firstIndex(of: id) else { return id.name }
+        return i == 0 ? id.name : "\(id.name) \(i + 1)"
     }
 
     private struct FileState {
@@ -62,6 +85,7 @@ final class SessionWatcher: ObservableObject {
         var partial = Data()
         let agent: AgentKind
         let isSubagent: Bool
+        let session: String
         var project: String?
     }
 
@@ -147,13 +171,19 @@ final class SessionWatcher: ObservableObject {
     /// Files that existed before the app started are followed from their current end;
     /// files created later are read from the start.
     private func track(_ url: URL, agent: AgentKind, isSubagent: Bool, modified: Date?) {
+        // background probes from menu-bar usage monitors are not real work sessions
+        if url.path.contains("ClaudeProbe") || url.path.contains("CodexBar") { return }
         // only recently changed files are polled; others just keep their place
         if (modified ?? .distantPast) > Date().addingTimeInterval(-hotWindow) { hot.insert(url) } else { hot.remove(url) }
         guard files[url] == nil else { return }
         let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
         let created = values?.creationDate ?? .distantPast
         let size = UInt64(values?.fileSize ?? 0)
-        var state = FileState(offset: created > startedAt ? 0 : size, agent: agent, isSubagent: isSubagent)
+        // a sub-agent's log lives in <session>/subagents/, so it belongs to that session
+        let session = isSubagent
+            ? url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+            : url.deletingPathExtension().lastPathComponent
+        var state = FileState(offset: created > startedAt ? 0 : size, agent: agent, isSubagent: isSubagent, session: session)
         if agent == .codex { state.project = codexProject(in: url) }
         files[url] = state
     }
@@ -194,7 +224,7 @@ final class SessionWatcher: ObservableObject {
 
         for line in lines where !line.isEmpty {
             switch state.agent {
-            case .claude: parseClaude(Data(line), isSubagent: state.isSubagent)
+            case .claude: parseClaude(Data(line), isSubagent: state.isSubagent, session: state.session)
             case .codex: parseCodex(Data(line), url: url)
             }
         }
@@ -202,14 +232,15 @@ final class SessionWatcher: ObservableObject {
 
     // MARK: - Claude Code log line -> activity
 
-    private func parseClaude(_ line: Data, isSubagent: Bool) {
+    private func parseClaude(_ line: Data, isSubagent: Bool, session: String) {
+        let id = AgentID(kind: .claude, session: session)
         guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let type = obj["type"] as? String,
               type == "assistant" || type == "user"
         else { return }
         let cwd = obj["cwd"] as? String
         let message = obj["message"] as? [String: Any] ?? [:]
-        let emit = { (a: Activity, d: String) in self.emit(.claude, a, d, project: cwd, isSubagent: isSubagent) }
+        let emit = { (a: Activity, d: String) in self.emit(id, a, d, project: cwd, isSubagent: isSubagent) }
 
         if type == "assistant" {
             let stop = message["stop_reason"] as? String
@@ -230,7 +261,7 @@ final class SessionWatcher: ObservableObject {
             if let text = message["content"] as? String {
                 guard (obj["isMeta"] as? Bool) != true else { return }
                 let snippet = Self.snippet(text)
-                self.emit(.claude, .listening, snippet.isEmpty ? "Reading your message" : "“\(Self.short(snippet, 38))”",
+                self.emit(id, .listening, snippet.isEmpty ? "Reading your message" : "“\(Self.short(snippet, 38))”",
                           project: cwd, isSubagent: isSubagent, message: snippet)
             } else if let blocks = message["content"] as? [[String: Any]] {
                 if blocks.contains(where: { $0["type"] as? String == "tool_result" && ($0["is_error"] as? Bool) == true }) {
@@ -239,7 +270,7 @@ final class SessionWatcher: ObservableObject {
                     guard (obj["isMeta"] as? Bool) != true else { return }
                     let text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: " ")
                     let snippet = Self.snippet(text)
-                    self.emit(.claude, .listening, snippet.isEmpty ? "Reading your message" : "“\(Self.short(snippet, 38))”",
+                    self.emit(id, .listening, snippet.isEmpty ? "Reading your message" : "“\(Self.short(snippet, 38))”",
                               project: cwd, isSubagent: isSubagent, message: snippet)
                 }
             }
@@ -254,7 +285,8 @@ final class SessionWatcher: ObservableObject {
               let ptype = payload["type"] as? String
         else { return }
         let project = files[url]?.project
-        let emit = { (a: Activity, d: String) in self.emit(.codex, a, d, project: project, isSubagent: false) }
+        let id = AgentID(kind: .codex, session: files[url]?.session ?? url.lastPathComponent)
+        let emit = { (a: Activity, d: String) in self.emit(id, a, d, project: project, isSubagent: false) }
 
         switch (obj["type"] as? String, ptype) {
         case ("event_msg", "task_started"):
@@ -264,7 +296,7 @@ final class SessionWatcher: ObservableObject {
             let text = (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
             let snippet = Self.snippet(text)
             guard !snippet.isEmpty else { break }
-            self.emit(.codex, .listening, "“\(Self.short(snippet, 38))”", project: project, isSubagent: false, message: snippet)
+            self.emit(id, .listening, "“\(Self.short(snippet, 38))”", project: project, isSubagent: false, message: snippet)
         case ("event_msg", "task_complete"):
             emit(.done, "Finished — your turn")
         case ("response_item", "reasoning"):
@@ -298,7 +330,7 @@ final class SessionWatcher: ObservableObject {
 
     // MARK: - Publishing (main thread)
 
-    private func emit(_ agent: AgentKind, _ activity: Activity, _ detail: String, project: String?, isSubagent: Bool,
+    private func emit(_ agent: AgentID, _ activity: Activity, _ detail: String, project: String?, isSubagent: Bool,
                       message: String? = nil) {
         DispatchQueue.main.async {
             // real work always wins: a live event ends the demo / pose preview
@@ -307,14 +339,14 @@ final class SessionWatcher: ObservableObject {
             let now = Date()
             if isSubagent {
                 if activity != s.helperActivity {
-                    log.notice("\(agent.rawValue, privacy: .public) helper=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
+                    log.notice("\(agent.kind.rawValue, privacy: .public) helper=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
                 }
                 s.helperActivity = activity
                 s.helperDetail = detail
                 s.helperLastSeen = now
             } else {
                 if activity != s.activity || detail != s.detail {
-                    log.notice("\(agent.rawValue, privacy: .public) activity=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
+                    log.notice("\(agent.kind.rawValue, privacy: .public) activity=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
                 }
                 if activity != s.activity { s.since = now }
                 if let message, !message.isEmpty { s.message = message }
@@ -326,6 +358,7 @@ final class SessionWatcher: ObservableObject {
                 }
             }
             s.lastEvent = now
+            s.events += 1
             self.agents[agent] = s
         }
     }
@@ -363,10 +396,7 @@ final class SessionWatcher: ObservableObject {
         demoTimer?.invalidate()
         demoTimer = nil
         isPreviewing = false
-        var s = agents[.claude] ?? AgentState()
-        s.helperActivity = nil
-        if s.project == "Demo" { s.project = "" }
-        agents[.claude] = s
+        agents[.demo] = nil
         log.notice("preview ended by live activity")
     }
 
@@ -380,19 +410,13 @@ final class SessionWatcher: ObservableObject {
         demoTimer?.invalidate()
         demoTimer = nil
         isPreviewing = false
-        var s = agents[.claude] ?? AgentState()
-        s.helperActivity = nil
-        s.activity = .idle
-        s.detail = "Back to watching"
-        s.project = ""
-        s.since = Date()
-        agents[.claude] = s
+        agents[.demo] = nil
     }
 
     private func present(_ a: Activity, detail: String) {
         log.notice("preview \(a.rawValue, privacy: .public) \(detail, privacy: .public)")
         isPreviewing = true
-        var s = agents[.claude] ?? AgentState()
+        var s = agents[.demo] ?? AgentState()
         s.activity = a
         s.detail = detail
         s.project = "Demo"
@@ -400,7 +424,8 @@ final class SessionWatcher: ObservableObject {
         // show the helper kitten while "Calling a helper"
         s.helperActivity = a == .delegating ? .coding : nil
         s.helperLastSeen = a == .delegating ? .distantFuture : .distantPast
-        agents[.claude] = s
+        s.lastEvent = Date()
+        agents[.demo] = s
     }
 
     // MARK: - Timeouts (main thread)
@@ -408,6 +433,7 @@ final class SessionWatcher: ObservableObject {
     private func applyTimeouts() {
         if isPreviewing { return }
         let now = Date()
+        for (agent, s) in agents where now.timeIntervalSince(s.lastEvent) > 3600 { agents[agent] = nil }
         for (agent, var s) in agents {
             let idleFor = now.timeIntervalSince(s.since)
             var changed = false
