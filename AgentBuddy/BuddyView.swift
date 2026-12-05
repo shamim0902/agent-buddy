@@ -24,7 +24,16 @@ struct AvatarView: View {
         switch kind {
         case .cat3d: Cat3DView(activity: activity, fur: fur, timeOffset: t - Date().timeIntervalSinceReferenceDate)
         case .cat: CatScene(activity: activity, t: t, fur: fur)
-        case .stick: StickScene(activity: activity, t: t, fur: fur)
+        case .stick:
+            // the stick canvas is bigger than its slot (room to climb out of the paper),
+            // anchored to the bottom-right so the paper itself stays in place
+            GeometryReader { geo in
+                let w = geo.size.width * StickScene.canvas.width / 240
+                let h = geo.size.height * StickScene.canvas.height / 190
+                StickScene(activity: activity, t: t, fur: fur)
+                    .frame(width: w, height: h)
+                    .position(x: geo.size.width - w / 2, y: geo.size.height - h / 2)
+            }
         case .robot: Robot(activity: activity, t: t, scale: 1).frame(width: 240, height: 190)
         }
     }

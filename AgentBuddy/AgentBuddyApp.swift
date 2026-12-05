@@ -36,6 +36,16 @@ struct MenuContent: View {
             Button("● Back to Live") { watcher.backToLive() }
         }
         Button("▶ Play All Animations") { delegate.showBuddy(); watcher.playDemo() }
+        Menu("Stick Shows") {
+            ForEach(Gag.shows, id: \.self) { show in
+                Button(show.showTitle) {
+                    UserDefaults.standard.set(AvatarKind.stick.rawValue, forKey: "avatarStyle")
+                    delegate.showBuddy()
+                    watcher.showPose(.idle)
+                    StickAnimator.request = show
+                }
+            }
+        }
         Menu("Show Pose") {
             ForEach(Activity.allCases, id: \.self) { a in
                 Button(a.title) { delegate.showBuddy(); watcher.showPose(a) }
@@ -188,17 +198,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for gag in Gag.allCases {
             let activity = Activity.allCases.first { Gag.options(for: $0).contains(gag) } ?? .working
-            let view = VStack(spacing: 2) {
-                Text(gag.rawValue).font(.system(size: 12, weight: .bold, design: .rounded))
-                StickScene(activity: activity, t: gag.previewMoment, forcedGag: gag).frame(width: 240, height: 190)
-            }
-            .frame(width: 250, height: 215)
-            .background(Color(white: 0.85))
-            let r = ImageRenderer(content: view)
-            r.scale = 2
-            if let img = r.nsImage, let tiff = img.tiffRepresentation,
-               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                try? png.write(to: folder.appendingPathComponent("\(gag.rawValue).png"))
+            for (n, moment) in gag.previewMoments.enumerated() {
+                let view = VStack(spacing: 2) {
+                    Text("\(gag.rawValue) @\(String(format: "%.1f", moment))s").font(.system(size: 12, weight: .bold, design: .rounded))
+                    StickScene(activity: activity, t: moment, forcedGag: gag)
+                        .frame(width: StickScene.canvas.width, height: StickScene.canvas.height)
+                }
+                .frame(width: 350, height: 275)
+                .background(Color(white: 0.78))
+                let r = ImageRenderer(content: view)
+                r.scale = 2
+                if let img = r.nsImage, let tiff = img.tiffRepresentation,
+                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                    try? png.write(to: folder.appendingPathComponent("\(gag.rawValue)-\(n).png"))
+                }
             }
         }
     }
