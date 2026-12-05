@@ -167,6 +167,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
                 print("visible:", watcher.visibleAgents.map { "\(watcher.displayName($0)) [\(watcher.agents[$0]?.project ?? "")] \(watcher.agents[$0]?.activity.rawValue ?? "-")" })
                 print("avatar frames:", interaction.frames.map { "\(watcher.displayName($0.key)): \(NSStringFromRect($0.value))" })
+                for id in watcher.recentSessions {
+                    print("link:", watcher.displayName(id), "->", watcher.deepLink(for: id)?.absoluteString ?? "none",
+                          "| title:", watcher.title(for: id) ?? "-")
+                }
+                if ProcessInfo.processInfo.environment["SELFTEST_REST"] != nil {
+                    watcher.debugRestAll()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+                    print("compact:", watcher.displayedAgents.agents.map { watcher.displayName($0) }, "hidden:", watcher.displayedAgents.hidden)
+                    if let chip = interaction.chipFrame {
+                        interaction.hover(CGPoint(x: chip.midX, y: chip.midY))
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+                        print("hovering chip:", interaction.hoveringChip)
+                    }
+                }
                 if let path = ProcessInfo.processInfo.environment["SELFTEST_SNAPSHOT"] {
                     let r = ImageRenderer(content: BuddyView(watcher: watcher, interaction: interaction).background(Color(white: 0.8)))
                     r.scale = 2
@@ -331,9 +345,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Click pokes the avatar (it reacts); double-click opens that agent's app.
     private func handleClick(at p: CGPoint, count: Int) {
+        if let closing = interaction.closeTarget(at: p) { watcher.dismiss(closing); return }
+        if interaction.isOnChip(p) {
+            if watcher.displayedAgents.hidden > 0 { watcher.showAll() } else { watcher.collapse() }
+            return
+        }
         guard let agent = interaction.poke(p) else { return }
         if count >= 2 {
-            AppLauncher.open(AppLauncher.app(for: agent.kind))
+            openSession(agent)
             return
         }
         guard soundMode != .off else { return }
@@ -344,12 +363,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Opens that exact session (Claude desktop / ChatGPT-Codex), or just its app if there's no link.
+    private func openSession(_ agent: AgentID) {
+        if let link = watcher.deepLink(for: agent) {
+            NSWorkspace.shared.open(link)
+        } else {
+            AppLauncher.open(AppLauncher.app(for: agent.kind))
+        }
+    }
+
     /// Right-click menu: open apps, open the agent's project, and the buddy's own settings.
     private func contextMenu(at p: CGPoint) -> NSMenu {
         let menu = NSMenu()
         let agent = interaction.agent(at: p) ?? watcher.lead
         let state = watcher.agents[agent] ?? AgentState()
         menu.addHeader("\(watcher.displayName(agent)) · \(state.activity.title)")
+        if agent != .placeholder && agent != .demo {
+            menu.addItem(ActionItem(watcher.deepLink(for: agent) != nil ? "Go to This Session" : "Open \(agent.name)",
+                                    symbol: "arrow.up.forward.app") { [weak self] in self?.openSession(agent) })
+            menu.addItem(ActionItem("Close This Character", symbol: "xmark.circle") { [weak self] in self?.watcher.dismiss(agent) })
+        }
+        let sessions = watcher.recentSessions
+        if sessions.count > 1 {
+            menu.addSubmenu("Sessions", symbol: "rectangle.stack") { sub in
+                for id in sessions {
+                    let st = watcher.agents[id] ?? AgentState()
+                    let label = "\(id.name) · \(watcher.title(for: id) ?? st.project) — \(st.activity.title)"
+                    sub.addItem(ActionItem(label, symbol: st.activity.symbol) { [weak self] in self?.openSession(id) })
+                }
+                sub.addItem(.separator())
+                sub.addItem(ActionItem("Show All Characters", symbol: "rectangle.stack.badge.plus") { [weak self] in self?.watcher.showAll() })
+            }
+        }
+        menu.addItem(ActionItem("Compact When All Done", checked: watcher.compactWhenIdle) { [weak self] in
+            UserDefaults.standard.set(!(self?.watcher.compactWhenIdle ?? true), forKey: "compactWhenIdle")
+            self?.watcher.objectWillChange.send()
+        })
+        menu.addItem(.separator())
 
         // apps
         var apps: [AppLauncher.App] = [AppLauncher.claude]

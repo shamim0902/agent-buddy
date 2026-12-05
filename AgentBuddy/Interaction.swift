@@ -9,21 +9,36 @@ final class Interaction: ObservableObject {
     @Published private(set) var hoverX: CGFloat = 0.5
     /// When each avatar was last clicked ("poked").
     @Published private(set) var pokes: [AgentID: Date] = [:]
-    /// Avatar frames in window coordinates (top-left origin), reported by the views.
-    var frames: [AgentID: CGRect] = [:]
+    /// Frames in window coordinates (top-left origin), reported by the views.
+    var frames: [AgentID: CGRect] = [:]          // the characters
+    var columnFrames: [AgentID: CGRect] = [:]    // character + speech bubble
+    var closeFrames: [AgentID: CGRect] = [:]     // the little × on a bubble
+    var chipFrame: CGRect?                       // the "+N" / collapse chip
+    /// The mouse is over the "+N" chip (shows the list of tucked-away sessions).
+    @Published private(set) var hoveringChip = false
 
     func agent(at p: CGPoint) -> AgentID? {
-        frames.first { $0.value.contains(p) }?.key
+        columnFrames.first { $0.value.contains(p) }?.key ?? frames.first { $0.value.contains(p) }?.key
     }
 
+    func closeTarget(at p: CGPoint) -> AgentID? {
+        closeFrames.first { $0.value.insetBy(dx: -3, dy: -3).contains(p) }?.key
+    }
+
+    func isOnChip(_ p: CGPoint) -> Bool { chipFrame?.insetBy(dx: -3, dy: -3).contains(p) ?? false }
+
     func hover(_ p: CGPoint?) {
-        guard let p, let a = agent(at: p), let f = frames[a] else {
+        let onChip = p.map(isOnChip) ?? false
+        if onChip != hoveringChip { hoveringChip = onChip }
+        guard let p, let a = agent(at: p) else {
             if hoverAgent != nil { hoverAgent = nil }
             return
         }
         if hoverAgent != a { hoverAgent = a }
-        let x = (p.x - f.minX) / max(f.width, 1)
-        if abs(x - hoverX) > 0.02 { hoverX = x }
+        if let f = frames[a] {
+            let x = min(1, max(0, (p.x - f.minX) / max(f.width, 1)))
+            if abs(x - hoverX) > 0.02 { hoverX = x }
+        }
     }
 
     @discardableResult
@@ -34,6 +49,25 @@ final class Interaction: ObservableObject {
     }
 
     func hoverX(for a: AgentID) -> CGFloat? { hoverAgent == a ? hoverX : nil }
+}
+
+struct ColumnFramesKey: PreferenceKey {
+    static var defaultValue: [AgentID: CGRect] = [:]
+    static func reduce(value: inout [AgentID: CGRect], nextValue: () -> [AgentID: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+struct CloseFramesKey: PreferenceKey {
+    static var defaultValue: [AgentID: CGRect] = [:]
+    static func reduce(value: inout [AgentID: CGRect], nextValue: () -> [AgentID: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+struct ChipFrameKey: PreferenceKey {
+    static var defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) { value = nextValue() ?? value }
 }
 
 struct AvatarFramesKey: PreferenceKey {

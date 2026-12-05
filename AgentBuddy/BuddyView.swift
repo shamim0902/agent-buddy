@@ -97,33 +97,51 @@ struct BuddyView: View {
         // the 3D cat animates itself; only the flat avatars need SwiftUI to redraw every frame
         TimelineView(.animation(minimumInterval: kind == .cat3d ? 1.0 : 1.0 / 30.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            let shown = watcher.visibleAgents
-            let coats = coats(for: shown)
+            let display = watcher.displayedAgents
+            let shown = display.agents
+            let all = watcher.visibleAgents
+            let canCollapse = watcher.showAllWhenIdle && all.count > 1
+                && all.allSatisfy { !(watcher.agents[$0]?.activity.isBusy ?? false) }
+            let chip: String? = display.hidden > 0 ? "🗂 +\(display.hidden)" : canCollapse ? "collapse" : nil
+            let coats = coats(for: all)
             let scale: CGFloat = [1, 1, 0.78, 0.62, 0.5][min(shown.count, 4)]
             HStack(alignment: .bottom, spacing: shown.count > 2 ? 4 : 8) {
                 ForEach(Array(shown.enumerated()), id: \.element) { index, agent in
                     column(agent, state: watcher.agents[agent] ?? AgentState(), t: t + Double(index) * 2.3, scale: scale,
                            coat: coats[agent] ?? fur,
-                           name: shown.count > 1 || agent.kind != .claude ? watcher.displayName(agent) : nil,
-                           helpers: shown.count <= 2)
+                           name: all.count > 1 || agent.kind != .claude ? watcher.displayName(agent) : nil,
+                           helpers: shown.count <= 2,
+                           chip: index == 0 ? chip : nil,
+                           tucked: index == 0 && interaction.hoveringChip ? all.filter { !shown.contains($0) } : [])
                 }
             }
             .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomTrailing)
             .coordinateSpace(name: "buddy")
             .onPreferenceChange(AvatarFramesKey.self) { interaction.frames = $0 }
+            .onPreferenceChange(ColumnFramesKey.self) { interaction.columnFrames = $0 }
+            .onPreferenceChange(CloseFramesKey.self) { interaction.closeFrames = $0 }
+            .onPreferenceChange(ChipFrameKey.self) { interaction.chipFrame = $0 }
+            .animation(.easeOut(duration: 0.15), value: interaction.hoverAgent)
+            .animation(.easeOut(duration: 0.15), value: interaction.hoveringChip)
             .animation(.spring(duration: 0.35), value: shown)
             .animation(.spring(duration: 0.35), value: watcher.agents.mapValues { $0.helperActivity })
         }
     }
 
     private func column(_ agent: AgentID, state s: AgentState, t: Double, scale: CGFloat,
-                        coat: CatColor, name: String?, helpers: Bool) -> some View {
+                        coat: CatColor, name: String?, helpers: Bool, chip: String?, tucked: [AgentID]) -> some View {
         let w = 240 * scale, h = 190 * scale
         let offset = 0.0 // each column already gets its own time offset, so they don't move in sync
         return VStack(alignment: .leading, spacing: 4) {
-            SpeechBubble(activity: s.activity, detail: s.detail, project: s.project,
-                         agentName: name)
+            SpeechBubble(activity: s.activity, detail: s.detail, project: watcher.title(for: agent) ?? s.project,
+                         agentName: name, agent: agent,
+                         showClose: interaction.hoverAgent == agent && agent != .demo && agent != .placeholder,
+                         chip: chip)
                 .frame(width: w)
+                .overlay(alignment: .topLeading) {
+                    // to the left of the bubble, where the window has free room
+                    if !tucked.isEmpty { tuckedList(tucked).offset(x: -238) }
+                }
             HStack(alignment: .bottom, spacing: 2) {
                 AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: coat,
                            pokedAt: interaction.pokes[agent], hoverX: interaction.hoverX(for: agent), message: s.message)
@@ -147,7 +165,33 @@ struct BuddyView: View {
                 }
             }
         }
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: ColumnFramesKey.self, value: [agent: geo.frame(in: .named("buddy"))])
+        })
         .transition(.move(edge: .trailing).combined(with: .opacity))
+    }
+
+    /// Hovering the "+N" chip: which sessions are tucked away (click the chip to show them all).
+    private func tuckedList(_ ids: [AgentID]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(ids) { id in
+                let st = watcher.agents[id] ?? AgentState()
+                HStack(spacing: 5) {
+                    Image(systemName: st.activity.symbol).foregroundStyle(st.activity.color)
+                    Text(watcher.displayName(id)).font(.system(size: 10, weight: .heavy, design: .rounded))
+                    Text(watcher.title(for: id) ?? st.project).font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                }
+            }
+            Text("Click the chip to show all · double-click a character to open its session")
+                .font(.system(size: 8.5, design: .rounded)).foregroundStyle(.white.opacity(0.5))
+        }
+        .foregroundStyle(.white)
+        .padding(8)
+        .frame(width: 230, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.85)))
+        .fixedSize(horizontal: false, vertical: true)
+        .transition(.opacity)
     }
 }
 
@@ -158,6 +202,11 @@ struct SpeechBubble: View {
     let detail: String
     let project: String
     var agentName: String? = nil
+    /// Live window only: which character this bubble belongs to (for the × and the chip).
+    var agent: AgentID? = nil
+    var showClose = false
+    /// "🗂 +2" when sessions are tucked away, or "collapse" when they can be folded again.
+    var chip: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -179,6 +228,16 @@ struct SpeechBubble: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 2)
+                    if let chip {
+                        Text(chip)
+                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(Capsule().fill(activity.color.opacity(0.9)))
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(key: ChipFrameKey.self, value: geo.frame(in: .named("buddy")))
+                            })
+                    }
                     if let agentName {
                         Text(agentName)
                             .font(.system(size: 9, weight: .heavy, design: .rounded))
@@ -202,6 +261,19 @@ struct SpeechBubble: View {
             Triangle().fill(Color.black.opacity(0.78))
                 .frame(width: 14, height: 8)
                 .offset(y: 7)
+        }
+        .overlay(alignment: .topTrailing) {
+            if showClose, let agent {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white, Color(white: 0.35))
+                    .shadow(radius: 2)
+                    .offset(x: 5, y: -5)
+                    .background(GeometryReader { geo in
+                        Color.clear.preference(key: CloseFramesKey.self, value: [agent: geo.frame(in: .named("buddy"))])
+                    })
+                    .transition(.opacity)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
