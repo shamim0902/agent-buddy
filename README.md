@@ -39,16 +39,20 @@ Prefer a robot? Pick it from the menu bar (Avatar ▸ Robot). Cat coats: Orange,
 
 ![Robot poses](docs/robot-poses.png)
 
-## Claude and Codex
-Each agent gets its own cat with a name tag: Claude wears the coat you pick, Codex is a black cat (gray if Claude is black).
-When both are working, they sit side by side; when only one is active, it gets the stage alone.
+## Several agents at once
+Every running session gets its own character: each Claude Code session and each Codex session, up to 4 side by side.
+Each has its own colour and a name tag ("Claude", "Claude 2", "Codex"), its own project in the bubble, and its own
+helper for sub-agents. A session leaves the stage after 10 quiet minutes. Background probes from usage monitors
+(such as CodexBar) are ignored.
+
+![Three sessions at once](docs/multi-agents.png)
 
 ![Claude and Codex side by side](docs/duo.png)
 
 ## New messages
 When you send Claude or Codex a message, the speech bubble shows its first words. The stick figure gets a letter:
 it flies in from outside the paper, the figure catches it, unfolds it and reads **your actual message**, holds it up
-excitedly, then salutes: "On it!" (The text stays on your Mac; it's read from the same local logs.)
+excitedly, then salutes: "On it!" While waiting for the agent's first step it stretches, cracks its knuckles and paces re-reading the letter. (The text stays on your Mac; it's read from the same local logs.)
 
 ![A new message arrives as a letter](docs/stick-new-message.png)
 
