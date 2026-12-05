@@ -83,12 +83,19 @@ final class SessionWatcher: ObservableObject {
         return recent.isEmpty ? [lead] : recent
     }
 
-    /// What is actually drawn: everything, or — when every session is resting — just the most
-    /// recent one, plus how many are tucked away behind it.
+    /// A session is on stage while it's working, and for a few seconds after it finishes (to celebrate).
+    func isActive(_ id: AgentID) -> Bool {
+        guard let s = agents[id] else { return false }
+        return s.activity.isBusy || s.activity == .done
+    }
+
+    /// What is actually drawn: only the sessions that are working (resting ones are tucked behind
+    /// the "+N" chip); if none is working, just the most recent one. "Show all" shows everyone.
     var displayedAgents: (agents: [AgentID], hidden: Int) {
         let all = visibleAgents
-        guard compactWhenIdle, !showAllWhenIdle, !isPreviewing, all.count > 1,
-              all.allSatisfy({ !(agents[$0]?.activity.isBusy ?? false) }) else { return (all, 0) }
+        guard compactWhenIdle, !showAllWhenIdle, !isPreviewing, all.count > 1 else { return (all, 0) }
+        let active = all.filter(isActive)
+        if !active.isEmpty { return (active, all.count - active.count) }
         let newest = all.max { (agents[$0]?.lastEvent ?? .distantPast) < (agents[$1]?.lastEvent ?? .distantPast) } ?? all[0]
         return ([newest], all.count - 1)
     }
@@ -128,8 +135,12 @@ final class SessionWatcher: ObservableObject {
     func collapse() { showAllWhenIdle = false }
 
     /// Developer self-test only: pretend every session has finished.
-    func debugRestAll() {
-        for (id, var st) in agents { st.activity = .idle; st.detail = "Waiting for the next task"; agents[id] = st }
+    func debugRestAll(except busy: AgentID? = nil) {
+        for (id, var st) in agents {
+            if id == busy { st.activity = .building; st.detail = "Running the tests" }
+            else { st.activity = .idle; st.detail = "Waiting for the next task" }
+            agents[id] = st
+        }
     }
 
     /// "Claude", "Claude 2", "Codex", ... in the order the characters are shown.
@@ -428,7 +439,6 @@ final class SessionWatcher: ObservableObject {
                     log.notice("\(agent.kind.rawValue, privacy: .public) activity=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
                 }
                 if activity != s.activity { s.since = now }
-                if activity.isBusy && activity != s.activity && self.showAllWhenIdle { self.showAllWhenIdle = false }
                 if let message, !message.isEmpty { s.message = message }
                 s.activity = activity
                 s.detail = detail

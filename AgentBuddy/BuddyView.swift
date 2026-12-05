@@ -100,8 +100,7 @@ struct BuddyView: View {
             let display = watcher.displayedAgents
             let shown = display.agents
             let all = watcher.visibleAgents
-            let canCollapse = watcher.showAllWhenIdle && all.count > 1
-                && all.allSatisfy { !(watcher.agents[$0]?.activity.isBusy ?? false) }
+            let canCollapse = watcher.showAllWhenIdle && all.count > 1 && !all.allSatisfy(watcher.isActive)
             let chip: String? = display.hidden > 0 ? "🗂 +\(display.hidden)" : canCollapse ? "collapse" : nil
             let coats = coats(for: all)
             let scale: CGFloat = [1, 1, 0.78, 0.62, 0.5][min(shown.count, 4)]
@@ -231,6 +230,8 @@ struct SpeechBubble: View {
                     if let chip {
                         Text(chip)
                             .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6).padding(.vertical, 1.5)
                             .background(Capsule().fill(activity.color.opacity(0.9)))
@@ -241,6 +242,8 @@ struct SpeechBubble: View {
                     if let agentName {
                         Text(agentName)
                             .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize()                       // never wrap the name; the folder name shrinks instead
                             .foregroundStyle(.black.opacity(0.8))
                             .padding(.horizontal, 6).padding(.vertical, 1.5)
                             .background(Capsule().fill(.white.opacity(0.85)))

@@ -172,7 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           "| title:", watcher.title(for: id) ?? "-")
                 }
                 if ProcessInfo.processInfo.environment["SELFTEST_REST"] != nil {
-                    watcher.debugRestAll()
+                    watcher.debugRestAll(except: ProcessInfo.processInfo.environment["SELFTEST_ONE_BUSY"] != nil
+                                         ? watcher.visibleAgents.last : nil)
                     RunLoop.main.run(until: Date().addingTimeInterval(0.6))
                     print("compact:", watcher.displayedAgents.agents.map { watcher.displayName($0) }, "hidden:", watcher.displayedAgents.hidden)
                     if let chip = interaction.chipFrame {
