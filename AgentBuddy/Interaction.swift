@@ -4,15 +4,15 @@ import AppKit
 /// Mouse state shared between the floating window and the avatars.
 final class Interaction: ObservableObject {
     /// The agent whose avatar is under the mouse, if any.
-    @Published private(set) var hoverAgent: AgentKind?
+    @Published private(set) var hoverAgent: AgentID?
     /// Mouse x inside that avatar, 0 (left edge) ... 1 (right edge).
     @Published private(set) var hoverX: CGFloat = 0.5
     /// When each avatar was last clicked ("poked").
-    @Published private(set) var pokes: [AgentKind: Date] = [:]
+    @Published private(set) var pokes: [AgentID: Date] = [:]
     /// Avatar frames in window coordinates (top-left origin), reported by the views.
-    var frames: [AgentKind: CGRect] = [:]
+    var frames: [AgentID: CGRect] = [:]
 
-    func agent(at p: CGPoint) -> AgentKind? {
+    func agent(at p: CGPoint) -> AgentID? {
         frames.first { $0.value.contains(p) }?.key
     }
 
@@ -27,18 +27,18 @@ final class Interaction: ObservableObject {
     }
 
     @discardableResult
-    func poke(_ p: CGPoint) -> AgentKind? {
+    func poke(_ p: CGPoint) -> AgentID? {
         guard let a = agent(at: p) else { return nil }
         pokes[a] = Date()
         return a
     }
 
-    func hoverX(for a: AgentKind) -> CGFloat? { hoverAgent == a ? hoverX : nil }
+    func hoverX(for a: AgentID) -> CGFloat? { hoverAgent == a ? hoverX : nil }
 }
 
 struct AvatarFramesKey: PreferenceKey {
-    static var defaultValue: [AgentKind: CGRect] = [:]
-    static func reduce(value: inout [AgentKind: CGRect], nextValue: () -> [AgentKind: CGRect]) {
+    static var defaultValue: [AgentID: CGRect] = [:]
+    static func reduce(value: inout [AgentID: CGRect], nextValue: () -> [AgentID: CGRect]) {
         value.merge(nextValue()) { $1 }
     }
 }

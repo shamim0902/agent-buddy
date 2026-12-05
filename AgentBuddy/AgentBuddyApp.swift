@@ -117,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watcher.$agents
             .map { $0.mapValues(\.activity) }
             .removeDuplicates()
-            .scan(([AgentKind: Activity](), [AgentKind: Activity]())) { ($0.1, $1) }
+            .scan(([AgentID: Activity](), [AgentID: Activity]())) { ($0.1, $1) }
             .dropFirst()
             .sink { [weak self] old, new in
                 for (agent, a) in new where old[agent] != a { self?.soundFor(a) }
@@ -165,7 +165,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--print-menu") { // developer self-test: avatar hit-testing + right-click menu
             let delay = Double(ProcessInfo.processInfo.environment["PRINT_MENU_DELAY"] ?? "") ?? 2
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-                print("avatar frames:", interaction.frames.mapValues { NSStringFromRect($0) })
+                print("visible:", watcher.visibleAgents.map { "\(watcher.displayName($0)) [\(watcher.agents[$0]?.project ?? "")] \(watcher.agents[$0]?.activity.rawValue ?? "-")" })
+                print("avatar frames:", interaction.frames.map { "\(watcher.displayName($0.key)): \(NSStringFromRect($0.value))" })
+                if let path = ProcessInfo.processInfo.environment["SELFTEST_SNAPSHOT"] {
+                    let r = ImageRenderer(content: BuddyView(watcher: watcher, interaction: interaction).background(Color(white: 0.8)))
+                    r.scale = 2
+                    if let img = r.nsImage, let tiff = img.tiffRepresentation,
+                       let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                        try? png.write(to: URL(fileURLWithPath: path))
+                    }
+                }
                 if let f = interaction.frames.values.first {
                     let center = CGPoint(x: f.midX, y: f.midY)
                     print("agent at avatar center:", interaction.agent(at: center)?.name ?? "none")
@@ -324,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleClick(at p: CGPoint, count: Int) {
         guard let agent = interaction.poke(p) else { return }
         if count >= 2 {
-            AppLauncher.open(AppLauncher.app(for: agent))
+            AppLauncher.open(AppLauncher.app(for: agent.kind))
             return
         }
         guard soundMode != .off else { return }
@@ -340,7 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let agent = interaction.agent(at: p) ?? watcher.lead
         let state = watcher.agents[agent] ?? AgentState()
-        menu.addHeader("\(agent.name) · \(state.activity.title)")
+        menu.addHeader("\(watcher.displayName(agent)) · \(state.activity.title)")
 
         // apps
         var apps: [AppLauncher.App] = [AppLauncher.claude]

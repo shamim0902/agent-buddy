@@ -75,16 +75,22 @@ struct BuddyView: View {
     private var kind: AvatarKind { AvatarKind(rawValue: avatar) ?? .cat3d }
     private var fur: CatColor { CatColor(rawValue: catColor) ?? .orange }
 
-    /// Claude wears the chosen coat; Codex is black (gray if Claude is black).
-    private func fur(for agent: AgentKind) -> CatColor {
-        switch agent {
-        case .claude: fur
-        case .codex: fur == .black ? .gray : .black
+    /// Every character gets its own coat (for the stick figure: its own ink colour).
+    /// The first Claude wears the chosen coat, the first Codex is black; others get the next free one.
+    private func coats(for shown: [AgentID]) -> [AgentID: CatColor] {
+        var used = Set<CatColor>(), result: [AgentID: CatColor] = [:]
+        for id in shown {
+            let preferred: CatColor = id.kind == .claude ? fur : (fur == .black ? .gray : .black)
+            let coat = !used.contains(preferred) ? preferred
+                : CatColor.allCases.first { !used.contains($0) } ?? CatColor.allCases[result.count % CatColor.allCases.count]
+            used.insert(coat)
+            result[id] = coat
         }
+        return result
     }
     /// The helper kitten gets a coat different from its agent's.
-    private func helperFur(for agent: AgentKind) -> CatColor {
-        fur(for: agent) == .gray ? .cream : .gray
+    private func helperFur(_ coat: CatColor) -> CatColor {
+        coat == .gray ? .cream : .gray
     }
 
     var body: some View {
@@ -92,11 +98,14 @@ struct BuddyView: View {
         TimelineView(.animation(minimumInterval: kind == .cat3d ? 1.0 : 1.0 / 30.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let shown = watcher.visibleAgents
-            let scale: CGFloat = shown.count > 1 ? 0.78 : 1
-            HStack(alignment: .bottom, spacing: 8) {
-                ForEach(shown) { agent in
-                    column(agent, state: watcher.agents[agent] ?? AgentState(), t: t, scale: scale,
-                           showName: shown.count > 1 || agent != .claude || watcher.agents[.codex] != nil)
+            let coats = coats(for: shown)
+            let scale: CGFloat = [1, 1, 0.78, 0.62, 0.5][min(shown.count, 4)]
+            HStack(alignment: .bottom, spacing: shown.count > 2 ? 4 : 8) {
+                ForEach(Array(shown.enumerated()), id: \.element) { index, agent in
+                    column(agent, state: watcher.agents[agent] ?? AgentState(), t: t + Double(index) * 2.3, scale: scale,
+                           coat: coats[agent] ?? fur,
+                           name: shown.count > 1 || agent.kind != .claude ? watcher.displayName(agent) : nil,
+                           helpers: shown.count <= 2)
                 }
             }
             .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomTrailing)
@@ -107,21 +116,22 @@ struct BuddyView: View {
         }
     }
 
-    private func column(_ agent: AgentKind, state s: AgentState, t: Double, scale: CGFloat, showName: Bool) -> some View {
+    private func column(_ agent: AgentID, state s: AgentState, t: Double, scale: CGFloat,
+                        coat: CatColor, name: String?, helpers: Bool) -> some View {
         let w = 240 * scale, h = 190 * scale
-        let offset = agent == .codex ? 2.3 : 0 // so the two cats don't move in sync
+        let offset = 0.0 // each column already gets its own time offset, so they don't move in sync
         return VStack(alignment: .leading, spacing: 4) {
             SpeechBubble(activity: s.activity, detail: s.detail, project: s.project,
-                         agentName: showName ? agent.name : nil)
+                         agentName: name)
                 .frame(width: w)
             HStack(alignment: .bottom, spacing: 2) {
-                AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: fur(for: agent),
+                AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: coat,
                            pokedAt: interaction.pokes[agent], hoverX: interaction.hoverX(for: agent), message: s.message)
                     .frame(width: w, height: h)
                     .background(GeometryReader { geo in
                         Color.clear.preference(key: AvatarFramesKey.self, value: [agent: geo.frame(in: .named("buddy"))])
                     })
-                if let helper = s.helperActivity {
+                if helpers, let helper = s.helperActivity {
                     VStack(spacing: 3) {
                         Text("Helper: \(helper.title)")
                             .font(.system(size: 9, weight: .semibold, design: .rounded))
@@ -129,7 +139,7 @@ struct BuddyView: View {
                             .lineLimit(1)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Capsule().fill(helper.color.opacity(0.9)))
-                        AvatarView(kind: kind, activity: helper, t: t + offset + 1.7, fur: helperFur(for: agent))
+                        AvatarView(kind: kind, activity: helper, t: t + offset + 1.7, fur: helperFur(coat))
                             .frame(width: 96 * scale, height: 76 * scale)
                     }
                     .frame(width: 96 * scale)
