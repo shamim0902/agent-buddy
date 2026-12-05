@@ -140,6 +140,8 @@ open build/Build/Products/Debug/AgentBuddy.app
 
 Developer helpers: `AgentBuddy.app/Contents/MacOS/AgentBuddy --render-previews <folder>` saves a PNG of every pose;
 `--render-icon <file.png>` draws the 1024 × 1024 app icon.
+`--render-clip <script.json> <folder>` films the stick figure and its bubble frame by frame as transparent PNGs,
+following a script of timed activities (used to make the promo video).
 
 ## Releasing (outside the App Store)
 Agent Buddy reads `~/.claude` and `~/.codex`, so it isn't sandboxed and is shared as a download, not through the Mac App Store.

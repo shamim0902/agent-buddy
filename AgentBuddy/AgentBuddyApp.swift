@@ -175,6 +175,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if let i = args.firstIndex(of: "--render-clip"), i + 2 < args.count {
+            renderClip(script: URL(fileURLWithPath: args[i + 1]), to: URL(fileURLWithPath: args[i + 2]))
+            NSApp.terminate(nil)
+            return
+        }
         if let i = args.firstIndex(of: "--render-icon"), i + 1 < args.count {
             renderIcon(to: URL(fileURLWithPath: args[i + 1]))
             NSApp.terminate(nil)
@@ -408,6 +413,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    /// Developer helper: `AgentBuddy --render-clip <script.json> <folder>` films the stick figure and its bubble
+    /// frame by frame (transparent PNGs) following a script: {"fps":30,"scale":4,"duration":10,
+    /// "events":[{"t":0,"activity":"sleeping","detail":"…","project":"…","gag":"sleep","message":"…","bubble":true}]}.
+    @MainActor private func renderClip(script: URL, to folder: URL) {
+        struct Event: Decodable {
+            let t: Double; let activity: String
+            var detail: String?; var project: String?; var gag: String?; var message: String?; var bubble: Bool?; var fur: String?
+            var avatar: String?; var bare: Bool?
+        }
+        struct Script: Decodable { var fps: Double?; var scale: CGFloat?; var preroll: Double?; let duration: Double; let events: [Event] }
+        guard let data = try? Data(contentsOf: script), let s = try? JSONDecoder().decode(Script.self, from: data) else {
+            print("can't read the clip script"); return
+        }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let fps = s.fps ?? 30, events = s.events.sorted { $0.t < $1.t }
+        let animator = StickAnimator()
+        let cat3d = Cat3DController()
+        var current = -1
+        // frames before 0 (the preroll) are acted out but not saved, so the clip starts settled in its first pose
+        for frame in -Int(((s.preroll ?? 1) * fps).rounded())..<Int((s.duration * fps).rounded()) {
+            let t = Double(frame) / fps
+            let i = events.lastIndex { $0.t <= max(t, 0) + 0.0001 } ?? 0
+            let e = events[i]
+            let activity = Activity(rawValue: e.activity) ?? .working
+            if i != current {
+                current = i
+                if let g = e.gag.flatMap(Gag.init(rawValue:)) { StickAnimator.request = g }
+            }
+            let view = ZStack(alignment: .topLeading) {
+                if e.bubble ?? true {
+                    SpeechBubble(activity: activity, detail: e.detail ?? "", project: e.project ?? "")
+                        .frame(width: 240)
+                        .frame(width: 240, height: 136, alignment: .bottom)
+                        .offset(x: 100)
+                }
+                let fur = CatColor(rawValue: e.fur ?? "") ?? .orange
+                switch AvatarKind(rawValue: e.avatar ?? "") ?? .stick {
+                case .stick:
+                    StickScene(activity: activity, t: 1000 + t, fur: fur, message: e.message ?? "", driver: animator, bare: e.bare ?? false)
+                        .frame(width: StickScene.canvas.width, height: StickScene.canvas.height)
+                        .offset(y: 80)
+                case .cat3d:
+                    let _ = { cat3d.fur = fur; cat3d.activity = activity }()
+                    Image(nsImage: cat3d.snapshot(size: CGSize(width: 480, height: 380), t: 1000 + t)).resizable()
+                        .frame(width: 240, height: 190).offset(x: 100, y: 140)
+                case .cat:
+                    CatScene(activity: activity, t: 1000 + t, fur: fur).frame(width: 240, height: 190).offset(x: 100, y: 140)
+                case .robot:
+                    Robot(activity: activity, t: 1000 + t, scale: 1).frame(width: 240, height: 190).offset(x: 100, y: 140)
+                }
+            }
+            .frame(width: 340, height: 330, alignment: .topLeading)
+            let r = ImageRenderer(content: view)
+            r.scale = s.scale ?? 4
+            r.isOpaque = false
+            let cg = r.cgImage   // always draw, so the animator advances during the preroll too
+            if frame >= 0, let cg,
+               let dest = CGImageDestinationCreateWithURL(folder.appendingPathComponent(String(format: "f%05d.png", frame)) as CFURL,
+                                                          "public.png" as CFString, 1, nil) {
+                CGImageDestinationAddImage(dest, cg, nil)
+                CGImageDestinationFinalize(dest)
+            }
+        }
+        print("rendered \(Int((s.duration * fps).rounded())) frames")
     }
 
     /// Developer helper: `AgentBuddy --render-icon <file.png>` draws the 1024 × 1024 app icon.

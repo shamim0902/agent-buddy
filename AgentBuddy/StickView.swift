@@ -205,7 +205,12 @@ struct StickScene: View {
     var hoverX: CGFloat? = nil
     /// Start of the newest message, shown on the letter during "new task".
     var message: String = ""
-    @State private var animator = StickAnimator()
+    /// Clip rendering passes one animator for all frames, so poses blend from frame to frame.
+    var driver: StickAnimator? = nil
+    /// Clip rendering: only the figure, its props and effects (no paper, no scenery).
+    var bare = false
+    @State private var ownAnimator = StickAnimator()
+    private var animator: StickAnimator { driver ?? ownAnimator }
 
     private static let ground: CGFloat = 176
     /// Whole drawing area, and where the 240 × 190 paper sits inside it.
@@ -261,17 +266,18 @@ struct StickScene: View {
 
         // the paper
         let card = Path(roundedRect: CGRect(x: 4, y: 8, width: 232, height: 178), cornerRadius: 18)
-        var shadow = ctx
-        shadow.addFilter(.shadow(color: .black.opacity(0.25), radius: 6, y: 3))
-        shadow.fill(card, with: .color(paperColor))
-        ctx.stroke(card, with: .color(.black.opacity(0.06)), lineWidth: 1)
-
         var paper = ctx
-        paper.clip(to: card)
-        drawEnvironment(&paper)
-        var groundLine = Path()
-        groundLine.move(to: CGPoint(x: 16, y: G)); groundLine.addLine(to: CGPoint(x: 224, y: G))
-        paper.stroke(groundLine, with: .color(.black.opacity(0.18)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        if !bare {
+            var shadow = ctx
+            shadow.addFilter(.shadow(color: .black.opacity(0.25), radius: 6, y: 3))
+            shadow.fill(card, with: .color(paperColor))
+            ctx.stroke(card, with: .color(.black.opacity(0.06)), lineWidth: 1)
+            paper.clip(to: card)
+            drawEnvironment(&paper)
+            var groundLine = Path()
+            groundLine.move(to: CGPoint(x: 16, y: G)); groundLine.addLine(to: CGPoint(x: 224, y: G))
+            paper.stroke(groundLine, with: .color(.black.opacity(0.18)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        }
         drawSet(&paper, gag, lt)
         if gag == .tearOut { drawTear(&ctx, lt) }
 
