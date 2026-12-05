@@ -225,7 +225,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for (n, moment) in gag.previewMoments.enumerated() {
                 let view = VStack(spacing: 2) {
                     Text("\(gag.rawValue) @\(String(format: "%.1f", moment))s").font(.system(size: 12, weight: .bold, design: .rounded))
-                    StickScene(activity: activity, t: moment, forcedGag: gag)
+                    StickScene(activity: activity, t: moment, forcedGag: gag,
+                               message: ProcessInfo.processInfo.environment["PREVIEW_MESSAGE"] ?? "")
                         .frame(width: StickScene.canvas.width, height: StickScene.canvas.height)
                 }
                 .frame(width: 350, height: 275)

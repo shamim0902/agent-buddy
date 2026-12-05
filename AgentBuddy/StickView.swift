@@ -18,6 +18,8 @@ enum Gag: String, CaseIterable {
     case fight, pingPong, duet, escapeTop, tearOut
     // quick reactions to the mouse (hover / click)
     case hiWave, pokedFall, pokedBoing, pokedSpin
+    // a new message arrives as a letter
+    case mailDelivery
 
     var isInterrupt: Bool { [.hiWave, .pokedFall, .pokedBoing, .pokedSpin].contains(self) }
 
@@ -35,7 +37,7 @@ enum Gag: String, CaseIterable {
         case .delegating: [.planeThrow, .megaphone]
         case .asking: [.waveAsk, .knockScreen]
         case .explaining: [.explain]
-        case .listening: [.startled]
+        case .listening: [.mailDelivery]
         case .done: [.backflip, .moonwalk, .dab]
         case .idle: [.coffee, .fight, .juggle, .escapeTop, .pushups, .pingPong, .dance, .tearOut, .kickups, .duet]
         case .sleeping: [.sleep]
@@ -71,7 +73,7 @@ enum Gag: String, CaseIterable {
 
     var hasFriend: Bool { [.fight, .pingPong, .duet].contains(self) }
     /// Shows where a figure goes outside the paper (drawn without clipping).
-    var leavesPaper: Bool { [.fight, .escapeTop, .tearOut].contains(self) }
+    var leavesPaper: Bool { [.fight, .escapeTop, .tearOut, .mailDelivery].contains(self) }
 
     /// Moments (seconds into the gag) that show it well, for preview pictures.
     var previewMoments: [Double] {
@@ -87,6 +89,7 @@ enum Gag: String, CaseIterable {
         case .pushups: [0.7]
         case .kickups: [0.0]
         case .hiWave: [0.4]
+        case .mailDelivery: [0.22, 0.5, 0.8, 1.6, 2.5, 3.2]
         case .pokedFall: [0.2, 0.8]
         case .pokedBoing: [0.5]
         case .pokedSpin: [0.3]
@@ -200,6 +203,8 @@ struct StickScene: View {
     /// Mouse reactions: when it was last clicked, and the mouse x over it (0...1).
     var pokedAt: Date? = nil
     var hoverX: CGFloat? = nil
+    /// Start of the newest message, shown on the letter during "new task".
+    var message: String = ""
     @State private var animator = StickAnimator()
 
     private static let ground: CGFloat = 176
@@ -245,7 +250,7 @@ struct StickScene: View {
                 let age = Date().timeIntervalSince(poked)
                 interrupt = [Gag.pokedFall, .pokedBoing, .pokedSpin][Int(poked.timeIntervalSince1970 * 10) % 3]
                 interruptStart = t - age
-            } else if hoverX != nil, [.idle, .sleeping, .done, .listening].contains(activity),
+            } else if hoverX != nil, [.idle, .sleeping, .done].contains(activity),
                       !Gag.shows.contains(animator.gag) {
                 interrupt = .hiWave   // says hi to the mouse (but never interrupts a show)
             }
@@ -632,6 +637,7 @@ struct StickScene: View {
         case .lightbulb: return cyc(lt, 4.5) > 0.55 ? .happy : .dot
         case .furiousTyping, .tableFlip: return .angry
         case .hiWave, .pokedSpin: return .happy
+        case .mailDelivery: return lt < 0.95 ? .wide : (lt > 2.2 && lt < 3.6) ? .happy : .dot
         case .pokedBoing: return .wide
         case .pokedFall: return lt > 0.4 && lt < 1.3 ? .cross : .wide
         case .fight: return lt < 3.6 ? .dot : .angry
@@ -1143,6 +1149,8 @@ struct StickScene: View {
             p.footBack = CGVector(dx: -12, dy: 49); p.footFront = CGVector(dx: 12, dy: 49)
         case .fight, .pingPong, .duet:
             p = friendShow(gag, lt).main
+        case .mailDelivery:
+            p = mailPose(lt)
         case .hiWave:
             let cursorX = (hoverX ?? 0.5) * 240
             p.hip = CGPoint(x: min(210, max(30, animator.lastHip.x)), y: standY)
@@ -1453,6 +1461,17 @@ struct StickScene: View {
             } else {
                 drawAnvil(&ctx, CGPoint(x: p.hip.x + 60, y: G - 12))
             }
+        case .mailDelivery:
+            drawMail(&ctx, p, lt)
+            if lt > 0.32 && lt < 0.95 { text("!", CGPoint(x: head.x - 4, y: head.y - 28 + CGFloat(sin(t * 8)) * 2), size: 22, color: .orange) }
+            if lt > 2.2 && lt < 2.8 {
+                text("!!", CGPoint(x: head.x + 18, y: head.y - 30), size: 16, color: .orange)
+                for i in 0..<5 {
+                    let a = t * 3 + Double(i) * 1.26
+                    text("✦", CGPoint(x: head.x + cos(a) * 30, y: head.y - 30 + sin(a) * 12), size: 8, color: .yellow)
+                }
+            }
+            if lt > 2.85 && lt < 3.7 { text("On it!", CGPoint(x: head.x + 30, y: head.y - 18), size: 13, color: accent) }
         case .hiWave:
             text("hi!", CGPoint(x: head.x + 18 * p.facing, y: head.y - 22 + CGFloat(sin(t * 4)) * 2), size: 13, color: accent)
         case .pokedFall:
@@ -1903,5 +1922,103 @@ struct StickScene: View {
             g.fill(Path(tape), with: .color(Color(red: 1, green: 0.95, blue: 0.7).opacity(0.8)))
             g.stroke(Path(tape), with: .color(Color(red: 0.85, green: 0.78, blue: 0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
         }
+    }
+
+    // MARK: - New message: a letter arrives
+
+    /// Catch the letter, unfold it, read it, get excited, salute — then keep reading.
+    private func mailPose(_ lt: Double) -> StickPose {
+        let standY = Self.ground - 50
+        var p = StickPose()
+        p.hip = CGPoint(x: 96, y: standY)
+        p.footFront = CGVector(dx: 11, dy: 49); p.footBack = CGVector(dx: -10, dy: 49)
+        let hold = (front: CGVector(dx: 24, dy: 18), back: CGVector(dx: 17, dy: 21))
+        func reading(_ lt: Double) {
+            p.handFront = hold.front; p.handBack = hold.back
+            p.head = 16 + sin(lt * 4) * 3          // nodding along
+            p.torso = 4
+        }
+        if lt < 0.4 {                                    // looks up, reaches for it
+            let k = smooth(lt / 0.4)
+            p.head = -26 * k
+            p.handFront = CGVector(dx: 10 + 6 * k, dy: 30 - 58 * k)
+            p.handBack = CGVector(dx: -6, dy: 30)
+        } else if lt < 0.6 {                             // catch! little hop
+            p.hip.y -= CGFloat(sin((lt - 0.4) / 0.2 * .pi)) * 7
+            p.head = -22
+            p.handFront = CGVector(dx: 16, dy: -28); p.handBack = CGVector(dx: 10, dy: -22)
+        } else if lt < 1.0 {                             // brings it down and unfolds it
+            let k = smooth((lt - 0.6) / 0.4)
+            p.head = -22 + 38 * k
+            p.handFront = CGVector(dx: 16 + (hold.front.dx - 16) * k, dy: -28 + (hold.front.dy + 28) * k)
+            p.handBack = CGVector(dx: 10 + (hold.back.dx - 10) * k, dy: -22 + (hold.back.dy + 22) * k)
+        } else if lt < 2.2 {
+            reading(lt)
+        } else if lt < 2.8 {                             // excited: holds it up high
+            p.hip.y -= CGFloat(abs(sin((lt - 2.2) / 0.6 * 2 * .pi))) * 10
+            p.handFront = CGVector(dx: 14, dy: -34); p.handBack = CGVector(dx: 6, dy: -36)
+            p.head = -14
+        } else if lt < 3.6 {                             // salute: "On it!"
+            p.handFront = CGVector(dx: 9, dy: -21)
+            p.handBack = CGVector(dx: -6, dy: 30)
+            p.head = -4
+            p.torso = -3
+        } else {
+            reading(lt)
+        }
+        return p
+    }
+
+    /// The flying envelope, then the open letter showing the start of your message.
+    private func drawMail(_ ctx: inout GraphicsContext, _ p: StickPose, _ lt: Double) {
+        let sk = skeleton(p)
+        let hf = world(sk.handF, p), hb = world(sk.handB, p)
+        if lt < 0.6 { // envelope flying in from outside the paper, top right
+            var at = hf, spin = 0.0
+            if lt < 0.4 {
+                let k = smooth(lt / 0.4)
+                let s0 = CGPoint(x: 236, y: -52), c = CGPoint(x: 150, y: -64)
+                let u = 1 - k
+                at = CGPoint(x: u * u * s0.x + 2 * u * k * c.x + k * k * hf.x, y: u * u * s0.y + 2 * u * k * c.y + k * k * hf.y)
+                spin = (1 - k) * 540
+                // dashed trail
+                var trail = Path()
+                trail.move(to: s0); trail.addQuadCurve(to: at, control: CGPoint(x: (s0.x + c.x) / 2, y: (s0.y + c.y) / 2 - 4))
+                ctx.stroke(trail, with: .color(.gray.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 4]))
+            }
+            var g = ctx
+            g.translateBy(x: at.x, y: at.y - 6)
+            g.rotate(by: .degrees(spin - 8))
+            let env = CGRect(x: -10, y: -7, width: 20, height: 14)
+            g.fill(Path(roundedRect: env, cornerRadius: 2), with: .color(.white))
+            g.stroke(Path(roundedRect: env, cornerRadius: 2), with: .color(ink), lineWidth: 1.5)
+            var flap = Path()
+            flap.move(to: CGPoint(x: env.minX, y: env.minY)); flap.addLine(to: CGPoint(x: 0, y: 1)); flap.addLine(to: CGPoint(x: env.maxX, y: env.minY))
+            g.stroke(flap, with: .color(ink), lineWidth: 1.2)
+            g.fill(Path(ellipseIn: CGRect(x: -2.5, y: -1.5, width: 5, height: 5)), with: .color(.red))
+            return
+        }
+        guard lt < 2.8 || lt >= 3.6 else { return }   // tucked away during the salute
+        // the open letter, held in both hands
+        let grow = lt < 1.0 ? smooth((lt - 0.6) / 0.4) : 1
+        let mid = CGPoint(x: (hf.x + hb.x) / 2, y: (hf.y + hb.y) / 2)
+        let w = 20 + 48 * grow, h = 14 + 30 * grow
+        let center = lt > 2.2 && lt < 2.8 ? CGPoint(x: mid.x + 4 * p.facing, y: mid.y - h / 2 - 2)
+                                          : CGPoint(x: mid.x + 12 * p.facing, y: mid.y - 4)
+        var g = ctx
+        g.translateBy(x: center.x, y: center.y)
+        g.rotate(by: .degrees(-4))
+        let sheet = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
+        var shadow = g
+        shadow.addFilter(.shadow(color: .black.opacity(0.2), radius: 2, y: 1))
+        shadow.fill(Path(roundedRect: sheet, cornerRadius: 2), with: .color(.white))
+        g.stroke(Path(roundedRect: sheet, cornerRadius: 2), with: .color(.gray.opacity(0.6)), lineWidth: 1)
+        guard grow > 0.85 else { return }
+        let inner = sheet.insetBy(dx: 4, dy: 3)
+        g.draw(Text("NEW TASK").font(.system(size: 5.5, weight: .heavy, design: .rounded)).foregroundColor(accent),
+               in: CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: 8))
+        let body = message.isEmpty ? "…" : "“\(message)”"
+        g.draw(Text(body).font(.system(size: 6.2, weight: .medium, design: .rounded)).foregroundColor(Color(white: 0.2)),
+               in: CGRect(x: inner.minX, y: inner.minY + 8, width: inner.width, height: inner.height - 8))
     }
 }

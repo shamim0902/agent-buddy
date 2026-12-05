@@ -21,6 +21,7 @@ struct AvatarView: View {
     var fur: CatColor = .orange
     var pokedAt: Date? = nil
     var hoverX: CGFloat? = nil
+    var message: String = ""
 
     var body: some View {
         switch kind {
@@ -35,7 +36,7 @@ struct AvatarView: View {
             GeometryReader { geo in
                 let w = geo.size.width * StickScene.canvas.width / 240
                 let h = geo.size.height * StickScene.canvas.height / 190
-                StickScene(activity: activity, t: t, fur: fur, pokedAt: pokedAt, hoverX: hoverX)
+                StickScene(activity: activity, t: t, fur: fur, pokedAt: pokedAt, hoverX: hoverX, message: message)
                     .frame(width: w, height: h)
                     .position(x: geo.size.width - w / 2, y: geo.size.height - h / 2)
             }
@@ -115,7 +116,7 @@ struct BuddyView: View {
                 .frame(width: w)
             HStack(alignment: .bottom, spacing: 2) {
                 AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: fur(for: agent),
-                           pokedAt: interaction.pokes[agent], hoverX: interaction.hoverX(for: agent))
+                           pokedAt: interaction.pokes[agent], hoverX: interaction.hoverX(for: agent), message: s.message)
                     .frame(width: w, height: h)
                     .background(GeometryReader { geo in
                         Color.clear.preference(key: AvatarFramesKey.self, value: [agent: geo.frame(in: .named("buddy"))])
