@@ -50,6 +50,15 @@ final class SessionWatcher: ObservableObject {
     @Published private(set) var agents: [AgentID: AgentState] = [:]
     /// True while showing the demo or a chosen pose instead of live activity.
     @Published private(set) var isPreviewing = false
+    /// Characters you closed, and when (they come back on new activity).
+    @Published private(set) var dismissed: [AgentID: Date] = [:]
+    /// You expanded the compact view; reset when work starts again.
+    @Published private(set) var showAllWhenIdle = false
+    /// Claude desktop's own record of each Code session, by Claude Code session id.
+    @Published private(set) var desktopSessions: [String: (local: String, title: String)] = [:]
+    private var lastDesktopScan = Date.distantPast
+
+    var compactWhenIdle: Bool { UserDefaults.standard.object(forKey: "compactWhenIdle") as? Bool ?? true }
     private var demoTimer: Timer?
 
     /// The agent that acted most recently (used for the menu bar).
@@ -66,11 +75,61 @@ final class SessionWatcher: ObservableObject {
         let now = Date()
         let recent = agents
             .filter { $0.key != .demo && $0.value.events >= 3 && now.timeIntervalSince($0.value.lastEvent) < 10 * 60 }
+            .filter { entry in dismissed[entry.key].map { entry.value.lastEvent > $0 } ?? true }
             .sorted { $0.value.lastEvent > $1.value.lastEvent }
             .prefix(4)
             .sorted { $0.value.firstSeen < $1.value.firstSeen }
             .map(\.key)
         return recent.isEmpty ? [lead] : recent
+    }
+
+    /// What is actually drawn: everything, or — when every session is resting — just the most
+    /// recent one, plus how many are tucked away behind it.
+    var displayedAgents: (agents: [AgentID], hidden: Int) {
+        let all = visibleAgents
+        guard compactWhenIdle, !showAllWhenIdle, !isPreviewing, all.count > 1,
+              all.allSatisfy({ !(agents[$0]?.activity.isBusy ?? false) }) else { return (all, 0) }
+        let newest = all.max { (agents[$0]?.lastEvent ?? .distantPast) < (agents[$1]?.lastEvent ?? .distantPast) } ?? all[0]
+        return ([newest], all.count - 1)
+    }
+
+    /// Recent sessions for the menu (including closed ones), newest first.
+    var recentSessions: [AgentID] {
+        let now = Date()
+        return agents.filter { $0.key != .demo && $0.value.events >= 3 && now.timeIntervalSince($0.value.lastEvent) < 3600 }
+            .sorted { $0.value.lastEvent > $1.value.lastEvent }.map(\.key)
+    }
+
+    func title(for id: AgentID) -> String? {
+        guard id.kind == .claude, let t = desktopSessions[id.session]?.title, !t.isEmpty else { return nil }
+        return t
+    }
+
+    /// A link that opens this exact session in its app.
+    func deepLink(for id: AgentID) -> URL? {
+        switch id.kind {
+        case .claude:
+            guard let local = desktopSessions[id.session]?.local else { return nil }
+            return URL(string: "claude://code/continue?session=\(local)")
+        case .codex:
+            let thread = String(id.session.suffix(36))  // rollout-<time>-<thread id>
+            guard thread.count == 36, thread.filter({ $0 == "-" }).count == 4 else { return nil }
+            return URL(string: "codex://threads/\(thread)")
+        }
+    }
+
+    func dismiss(_ id: AgentID) { dismissed[id] = Date() }
+
+    func showAll() {
+        showAllWhenIdle = true
+        dismissed.removeAll()
+    }
+
+    func collapse() { showAllWhenIdle = false }
+
+    /// Developer self-test only: pretend every session has finished.
+    func debugRestAll() {
+        for (id, var st) in agents { st.activity = .idle; st.detail = "Waiting for the next task"; agents[id] = st }
     }
 
     /// "Claude", "Claude 2", "Codex", ... in the order the characters are shown.
@@ -124,6 +183,10 @@ final class SessionWatcher: ObservableObject {
             scanCodex()
             lastScan = Date()
         }
+        if Date().timeIntervalSince(lastDesktopScan) > 15 {
+            lastDesktopScan = Date()
+            scanDesktopSessions()
+        }
         for url in hot { readNew(url) }
         DispatchQueue.main.async { self.applyTimeouts() }
     }
@@ -151,6 +214,22 @@ final class SessionWatcher: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Reads Claude desktop's session records (claude-code-sessions/**/local_*.json): only the
+    /// desktop id, the Claude Code session id and the title are kept.
+    private func scanDesktopSessions() {
+        let root = home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions", isDirectory: true)
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return }
+        var map: [String: (local: String, title: String)] = [:]
+        for case let url as URL in walker where url.lastPathComponent.hasPrefix("local_") && url.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let cli = obj["cliSessionId"] as? String, let local = obj["sessionId"] as? String
+            else { continue }
+            map[cli] = (local, (obj["title"] as? String) ?? "")
+        }
+        DispatchQueue.main.async { self.desktopSessions = map }
     }
 
     /// Codex keeps one folder per day; only today's and yesterday's need watching.
@@ -349,6 +428,7 @@ final class SessionWatcher: ObservableObject {
                     log.notice("\(agent.kind.rawValue, privacy: .public) activity=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
                 }
                 if activity != s.activity { s.since = now }
+                if activity.isBusy && activity != s.activity && self.showAllWhenIdle { self.showAllWhenIdle = false }
                 if let message, !message.isEmpty { s.message = message }
                 s.activity = activity
                 s.detail = detail
