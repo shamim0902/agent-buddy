@@ -19,6 +19,13 @@ Claude draws in dark ink, Codex in blue.
 
 ![Stick figure poses](docs/stick-poses.png)
 
+It also has **33 gags** and switches to another one every ~9 seconds, so it rarely repeats: on a coffee break it might juggle,
+do push-ups, dance or do kick-ups; on errors it slips on a banana peel, flips the table (╯°□°)╯︵ ┻━┻ or gets flattened by an anvil;
+when done it backflips, moonwalks or dabs; while thinking a lightbulb goes *ding* or it meditates in mid-air; commands run in a
+hamster wheel; when it needs you it walks up and knocks on your screen.
+
+![All stick figure gags](docs/stick-gags.png)
+
 Prefer a robot? Pick it from the menu bar (Avatar ▸ Robot). Cat coats: Orange, Gray, Black, Cream.
 
 ![Robot poses](docs/robot-poses.png)
