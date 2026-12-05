@@ -8,7 +8,8 @@
 <link rel="icon" href="icon.png">
 <meta property="og:title" content="Agent Buddy for Mac">
 <meta property="og:description" content="A desk buddy that acts out what Claude Code and Codex are doing, live.">
-<meta property="og:image" content="https://shamim0902.github.io/agent-buddy/poses.png">
+<meta property="og:image" content="https://shamim0902.github.io/agent-buddy/promo-poster.jpg">
+<meta property="og:video" content="https://shamim0902.github.io/agent-buddy/promo.mp4">
 <style>
   :root {
     --paper: #fdfaf3;
@@ -77,8 +78,10 @@
   .btn.ghost { background: var(--card); color: var(--ink); border-color: var(--line); }
   .btn svg { width: 20px; height: 20px; }
   .meta { font-size: 14px; color: var(--ink-2); margin-top: 12px; }
-  .hero-shot { border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #cfcfcf;
-    box-shadow: 0 24px 60px rgba(0,0,0,.18); transform: rotate(1.2deg); }
+  .hero-video { border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #1b1c22;
+    box-shadow: 0 24px 60px rgba(0,0,0,.22); aspect-ratio: 16 / 9; }
+  .hero-video video { width: 100%; height: 100%; display: block; }
+  .hero-cap { font-size: 14px; color: var(--ink-2); margin-top: 10px; text-align: center; }
 
   section { padding: 64px 0; border-bottom: 1px solid var(--line); }
   section:nth-of-type(even) { background: var(--paper-2); }
@@ -174,7 +177,15 @@
       </div>
       <div class="meta" id="dl-meta">Free · macOS 15 Sequoia or later · Apple silicon &amp; Intel</div>
     </div>
-    <div class="hero-shot"><img src="multi-agents.png" alt="Three stick figures acting out three agent sessions" width="1000" height="620"></div>
+    <div>
+      <div class="hero-video">
+        <video controls playsinline preload="metadata" poster="promo-poster.jpg" width="1920" height="1080">
+          <source src="promo.mp4" type="video/mp4">
+          Your browser can't play this video. <a href="promo.mp4">Download it</a>.
+        </video>
+      </div>
+      <div class="hero-cap">Watch the 30-second tour (with sound)</div>
+    </div>
   </div>
 </header>
 
@@ -338,6 +349,8 @@
         <figcaption>New message: it catches a letter and reads your actual message.</figcaption></figure>
       <figure class="wide"><img src="stick-shows.png" alt="Stick figure shows" loading="lazy" width="1900" height="746">
         <figcaption>Shows on coffee breaks: it draws a friend to fight, plays ping-pong, sings, or escapes the paper.</figcaption></figure>
+      <figure class="wide"><img src="multi-agents.png" alt="Three stick figures acting out three agent sessions" loading="lazy" width="1000" height="620">
+        <figcaption>Three sessions at once, each with its own character.</figcaption></figure>
       <figure><img src="compact.png" alt="Compact mode" loading="lazy" width="1000" height="620">
         <figcaption>Finished sessions fold into a chip.</figcaption></figure>
       <figure><img src="duo.png" alt="Claude and Codex side by side" loading="lazy" width="1000" height="620">

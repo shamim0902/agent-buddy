@@ -2,6 +2,10 @@
 
 **[Website, download and setup guide → shamim0902.github.io/agent-buddy](https://shamim0902.github.io/agent-buddy/)** · [Download the latest DMG](https://github.com/shamim0902/agent-buddy/releases/latest/download/AgentBuddy.dmg)
 
+[![Watch the 30-second tour](docs/promo-poster.jpg)](https://shamim0902.github.io/agent-buddy/promo.mp4)
+
+*Click to watch the 30-second tour (with sound).*
+
 A little **3D cat** that sits at its desk on your Mac desktop and acts out what your AI coding agents are doing, live: **Claude Code** and **Codex**.
 It types on its laptop, puts on glasses to read, grabs a magnifying glass to research, wears a hard hat for builds,
 sips coffee between tasks, celebrates with confetti when it's done, and falls asleep when nothing is happening.
