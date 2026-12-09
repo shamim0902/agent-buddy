@@ -38,7 +38,7 @@ else
 fi
 codesign --verify --strict --verbose=1 "$APP"
 
-echo "▶ Making $DMG…"
+echo "▶ Making ${DMG}…"
 mkdir -p "$DIST"
 STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
