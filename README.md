@@ -33,7 +33,8 @@ hamster wheel; when it needs you it walks up and knocks on your screen.
 ![All stick figure gags](docs/stick-gags.png)
 
 **Shows** (on coffee breaks, or menu ▸ **Stick Shows**): the figure lives on a notebook page (sun by day, moon by night,
-drifting clouds) and sometimes breaks out of it. It **draws a friend with a giant pencil** and they have a **kung-fu fight**
+drifting clouds, a butterfly passing by, and the real season: snow and a scarf in winter, petals in spring, fireflies on
+summer nights, falling leaves in autumn) and sometimes breaks out of it. It **draws a friend with a giant pencil** and they have a **kung-fu fight**
 (the friend gets kicked right out of the paper), a **ping-pong match** with a scoreboard, or a **karaoke duet** under
 spotlights. It also **climbs out over the top of the page** to sit on the edge and wave at you, or **punches a hole through
 the paper**, steps out onto your desktop ("so BIG out here!"), then runs back and tapes the hole shut.
@@ -74,12 +75,34 @@ excitedly, then salutes: "On it!" While waiting for the agent's first step it st
 ![A new message arrives as a letter](docs/stick-new-message.png)
 
 ## Mouse
-- **Hover** over a character: the stick figure turns to face your cursor and waves "hi!"; the 3D cat looks at your cursor with its ears up.
-- **Click** to poke it: the stick figure falls over ("ow!"), bounces ("boing!") or spins ("wheee!"); the cats blush and float hearts with a *mew*.
+- **Hover** over a character: the stick figure's eyes follow your cursor; on a break it turns to face you and waves "hi!",
+  and if you stay a couple of seconds it walks over and reaches up for a **high five** (click to give it one).
+  The 3D cat looks at your cursor with its ears up.
+- **Click** to poke it: the stick figure falls over ("ow!"), bounces ("boing!") or spins ("wheee!"); click its **head** and it
+  rubs a bump ("ouch!"); click an **empty spot on the paper** and a doodle star pops up there that it runs over to poke;
+  keep poking (four clicks in a row) and it gets cross ("HEY!", then sulks). The cats blush and float hearts with a *mew*.
+- **Scroll** over the stick figure to tickle it ("hehe!").
 - **Double-click** opens that agent's app (Claude for the Claude cat, Codex for the Codex cat).
-- **Drag** to move the buddy anywhere.
+- **Drag** to move the buddy anywhere. The stick figure hangs on and flails ("wheee!"); shake it around and it comes out dizzy.
 - **Right-click** for a menu: open Claude or ChatGPT / Codex; open the agent's project folder in Finder, VS Code, Cursor,
   Terminal, iTerm or Warp (only apps you have installed), copy its path; plus shows, poses, avatar, colour, sounds, hide and quit.
+
+## AI Director (stick figure)
+An AI decides, in real time, what the stick figure does next:
+- **Live director:** when the agent moves to a new step it picks a fitting animation, a mood (shown in the eyes) and a
+  short line in a speech balloon ("Tests running, fingers crossed!"). On breaks it improvises every minute or so.
+- **Doodles:** now and then it draws a prop on the paper: a sign with a word on it, a trophy, a rocket that takes off,
+  a bug, a campfire, a flower, a big check mark, or a heart / rain cloud / question mark / arrow over its head.
+- **Mouse-aware:** it remembers what you've been doing with the mouse (poking, tickling, shaking the window) and reacts,
+  and it decides how it will take the next poke (fall, boing, spin, get cross, or go for a high five).
+- **Talk to it:** right-click ▸ **Talk to the Stick Figure…** (or the menu-bar menu), type anything; it answers in its
+  balloon and acts it out.
+
+It uses Apple's on-device model when the Mac has Apple Intelligence (macOS 26; free, nothing leaves the Mac), otherwise
+your installed Claude Code CLI with Haiku on your own Claude login (at most 40 calls an hour, only while the stick
+figure is on screen). Pick one under **AI** in the menu-bar menu. The AI only sees the agent's one-line status, the
+project name, your mouse actions and what you type to it, never code. It's on by default: turn it off with
+**AI Director** in the menu-bar menu or the right-click menu.
 
 ## How it works
 Claude Code writes every step of a session to `~/.claude/projects/**/*.jsonl`, and Codex to `~/.codex/sessions/YYYY/MM/DD/*.jsonl`.
@@ -175,6 +198,7 @@ The website is `docs/index.html`, served by GitHub Pages from the `docs/` folder
 - `BuddyView.swift`: the robot, the speech bubble, and the helper layout
 - `SoundEngine.swift`: the sound synthesizer and which sound plays for which activity
 - `Interaction.swift`: mouse state (hover / pokes), opening apps and folders, menu helpers
+- `StickBrain.swift`: the AI Director (Apple on-device model or Claude Code CLI): prompts, throttling, chat
 - `AgentBuddyApp.swift`: menu bar item, the floating window (drag, click, right-click menu), and when sounds play
 - `LaunchAtLogin.swift`: the Launch at Login switch (a macOS login item)
 - `UpdateChecker.swift`: checks GitHub releases every 6 hours, downloads, verifies and installs updates

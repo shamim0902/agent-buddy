@@ -8,7 +8,7 @@ struct AgentBuddyApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(watcher: delegate.watcher, updater: delegate.updater, delegate: delegate)
+            MenuContent(watcher: delegate.watcher, updater: delegate.updater, brain: delegate.brain, delegate: delegate)
         } label: {
             MenuBarLabel(watcher: delegate.watcher)
         }
@@ -23,6 +23,7 @@ struct MenuBarLabel: View {
 struct MenuContent: View {
     @ObservedObject var watcher: SessionWatcher
     @ObservedObject var updater: UpdateChecker
+    @ObservedObject var brain: StickBrain
     let delegate: AppDelegate
     @AppStorage("avatarStyle") private var avatar = AvatarKind.cat3d.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
@@ -30,6 +31,8 @@ struct MenuContent: View {
     @AppStorage("soundMode") private var soundMode = SoundEngine.Mode.keyMoments.rawValue
     @AppStorage("soundLevel") private var soundLevel = SoundEngine.Level.normal.rawValue
     @AppStorage("autoDock") private var autoDock = true
+    @AppStorage("aiDirector") private var aiDirector = true
+    @AppStorage("aiBackend") private var aiBackend = AIBackend.auto.rawValue
 
     var body: some View {
         Text("\(watcher.activity.title): \(watcher.detail)")
@@ -79,6 +82,16 @@ struct MenuContent: View {
         }
         .onChange(of: soundLevel) { _, _ in delegate.applyVolume(); delegate.sounds.play(.mew) }
         Divider()
+        // AI Director: an AI decides what the stick figure does, says and draws, in real time
+        Toggle("AI Director (Stick Figure)", isOn: $aiDirector)
+        if aiDirector {
+            Picker("AI", selection: $aiBackend) {
+                ForEach(AIBackend.allCases) { Text($0.title).tag($0.rawValue) }
+            }
+            Text("AI: \(brain.status)")
+            Button("Talk to the Stick Figure…") { delegate.talkToStick() }
+        }
+        Divider()
         if let r = updater.available {
             Button("⬆︎ Update to \(r.version)…") { updater.promptToInstall(r) }
         }
@@ -99,6 +112,7 @@ struct MenuContent: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let watcher = SessionWatcher()
     let interaction = Interaction()
+    let brain = StickBrain()
     let sounds = SoundEngine()
     let updater = UpdateChecker()
     private var panel: NSPanel?
@@ -162,6 +176,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &bag)
     }
 
+    /// The AI Director follows every agent's steps, but only thinks while the stick figure is on screen.
+    private func startBrain() {
+        brain.onStage = { [weak self] in
+            guard let self, let panel = self.panel else { return false }
+            return panel.isVisible && !self.interaction.docked
+                && UserDefaults.standard.string(forKey: "avatarStyle") == AvatarKind.stick.rawValue
+        }
+        brain.start(watcher: watcher)
+        watcher.$agents
+            .sink { [weak self] agents in self?.brain.agentsChanged(agents) }
+            .store(in: &bag)
+    }
+
+    /// Type something to the stick figure; the AI answers in its speech balloon and acts it out.
+    func talkToStick(_ target: AgentID? = nil) {
+        let agent = target ?? watcher.displayedAgents.agents.first ?? watcher.lead
+        let alert = NSAlert()
+        alert.messageText = "Talk to \(watcher.displayName(agent))'s stick figure"
+        alert.informativeText = "It answers in a speech balloon and acts it out."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "Say hi, ask how it's going, tell it a joke…"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Say It")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        UserDefaults.standard.set(AvatarKind.stick.rawValue, forKey: "avatarStyle")
+        showBuddy()
+        brain.chat(text, agent: agent)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Developer helper: `AgentBuddy --render-previews <folder>` saves a PNG of every pose and quits.
         let args = CommandLine.arguments
@@ -196,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         watcher.start()
         startSounds()
+        startBrain()
         updater.start()
         noNap = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
                                                       reason: "Agent Buddy shows live agent activity")
@@ -264,12 +313,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.acceptsMouseMovedEvents = true
         panel.hidesOnDeactivate = false
 
-        let host = DraggableHostingView(rootView: BuddyView(watcher: watcher, interaction: interaction))
+        let host = DraggableHostingView(rootView: BuddyView(watcher: watcher, interaction: interaction, brain: brain))
         host.frame = NSRect(origin: .zero, size: size)
         host.onHover = { [weak self] p in self?.hovered(p) }
         host.canDrag = { [weak self] in self?.interaction.docked != true }
         host.onClick = { [weak self] p, count in self?.handleClick(at: p, count: count) }
         host.onRightClick = { [weak self] p in self?.contextMenu(at: p) }
+        host.onScroll = { [weak self] p in self?.tickled(at: p) }
+        host.onDragBegan = { [weak self] in self?.interaction.dragBegan() }
+        host.onDragMoved = { [weak self] dx in self?.interaction.dragMoved(dx) }
+        host.onDragEnded = { [weak self] in self?.dropped() }
         panel.contentView = host
 
         if panel.setFrameUsingName("AgentBuddyPanel") {
@@ -361,7 +414,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func hovered(_ p: CGPoint?) {
+        let before = interaction.hoverAgent
         interaction.hover(p)
+        if let a = interaction.hoverAgent, a != before { brain.noticeMouse(a, "hovered the mouse over it", react: false) }
         guard interaction.docked, interaction.hoveringTab else { return }
         // open when the mouse rests on the tab for a moment (not when it just passes by)
         let t = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
@@ -626,12 +681,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSession(agent)
             return
         }
+        let streak = interaction.pokeStreaks[agent] ?? 1
+        brain.noticeMouse(agent, streak >= 4 ? "poked it over and over" : "poked it with a click", react: true)
         guard soundMode != .off else { return }
         switch UserDefaults.standard.string(forKey: "avatarStyle") ?? AvatarKind.cat3d.rawValue {
         case AvatarKind.stick.rawValue: sounds.play([.bonk, .bloop, .whoosh][Int(Date().timeIntervalSince1970 * 10) % 3])
         case AvatarKind.robot.rawValue: sounds.play(.pipPip)
         default: sounds.play(.mew)
         }
+    }
+
+    private var isStick: Bool { UserDefaults.standard.string(forKey: "avatarStyle") == AvatarKind.stick.rawValue }
+    private var lastTickleSound = Date.distantPast
+
+    /// Scrolling over a character tickles it (the stick figure giggles).
+    private func tickled(at p: CGPoint) {
+        guard let agent = interaction.tickle(p) else { return }
+        brain.noticeMouse(agent, "tickled it by scrolling over it", react: true)
+        guard isStick, soundMode != .off, Date().timeIntervalSince(lastTickleSound) > 1.2 else { return }
+        lastTickleSound = Date()
+        sounds.play(.boop)
+    }
+
+    /// Let go after dragging the window: a wild ride leaves the stick figure dizzy.
+    private func dropped() {
+        interaction.dragEnded()
+        let hard = interaction.droppedHard
+        for agent in watcher.displayedAgents.agents {
+            brain.noticeMouse(agent, hard ? "shook its whole window around wildly" : "moved its window", react: hard)
+        }
+        guard isStick, soundMode != .off, interaction.droppedHard else { return }
+        sounds.play(.bonk)
     }
 
     /// Opens that exact session (Claude desktop / ChatGPT-Codex), or just its app if there's no link.
@@ -726,6 +806,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sub.addItem(ActionItem(k.title, checked: k.rawValue == avatar) { defaults.set(k.rawValue, forKey: "avatarStyle") })
             }
         }
+        if avatar == AvatarKind.stick.rawValue {
+            let ai = brain.enabled
+            if ai {
+                menu.addItem(ActionItem("Talk to the Stick Figure…", symbol: "bubble.left.and.text.bubble.right") { [weak self] in
+                    self?.talkToStick(agent)
+                })
+            }
+            menu.addItem(ActionItem("AI Director", symbol: "sparkles", checked: ai) { defaults.set(!ai, forKey: "aiDirector") })
+        }
         let coat = defaults.string(forKey: "catColor") ?? CatColor.orange.rawValue
         let size = defaults.string(forKey: "buddySize") ?? BuddySize.medium.rawValue
         menu.addSubmenu("Size", symbol: "arrow.up.left.and.arrow.down.right") { sub in
@@ -781,8 +870,16 @@ final class DraggableHostingView<Content: View>: NSHostingView<Content> {
     var onHover: ((CGPoint?) -> Void)?
     var onClick: ((CGPoint, Int) -> Void)?
     var onRightClick: ((CGPoint) -> NSMenu?)?
+    var onScroll: ((CGPoint) -> Void)?
+    var onDragBegan: (() -> Void)?
+    var onDragMoved: ((CGFloat) -> Void)?
+    var onDragEnded: (() -> Void)?
     var canDrag: () -> Bool = { true }
     private var tracking: NSTrackingArea?
+    // the press being tracked: where the mouse and the window were, and the original event (for the click)
+    private var press: (mouse: NSPoint, origin: NSPoint, event: NSEvent)?
+    private var dragged = false
+    private var lastWindowX: CGFloat = 0
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -804,20 +901,43 @@ final class DraggableHostingView<Content: View>: NSHostingView<Content> {
     override func mouseMoved(with e: NSEvent) { onHover?(point(e)) }
     override func mouseExited(with e: NSEvent) { onHover?(nil) }
 
+    // A press that moves drags the window, otherwise it's a click. Tracked with ordinary
+    // dragged / up events (not a nested event loop) so the characters keep animating mid-drag.
     override func mouseDown(with e: NSEvent) {
         guard let window else { return }
-        let start = NSEvent.mouseLocation, origin = window.frame.origin
-        var dragged = false
-        // follow the mouse until it's released: a drag moves the window, otherwise it's a click
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
-            let now = NSEvent.mouseLocation
-            let dx = now.x - start.x, dy = now.y - start.y
-            if dragged || (hypot(dx, dy) > 3 && canDrag()) {
-                dragged = true
-                window.setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy))
-            }
+        press = (NSEvent.mouseLocation, window.frame.origin, e)
+        dragged = false
+    }
+
+    override func mouseDragged(with e: NSEvent) {
+        guard let window, let press else { return }
+        let now = NSEvent.mouseLocation
+        let dx = now.x - press.mouse.x, dy = now.y - press.mouse.y
+        guard dragged || (hypot(dx, dy) > 3 && canDrag()) else { return }
+        if !dragged {
+            dragged = true
+            lastWindowX = window.frame.origin.x
+            onDragBegan?()
         }
-        if !dragged { onClick?(point(e), e.clickCount) }
+        window.setFrameOrigin(NSPoint(x: press.origin.x + dx, y: press.origin.y + dy))
+        onDragMoved?(window.frame.origin.x - lastWindowX)
+        lastWindowX = window.frame.origin.x
+    }
+
+    override func mouseUp(with e: NSEvent) {
+        guard let press else { return }
+        self.press = nil
+        if dragged {
+            dragged = false
+            onDragEnded?()
+        } else {
+            onClick?(point(press.event), press.event.clickCount)
+        }
+    }
+
+    override func scrollWheel(with e: NSEvent) {
+        guard abs(e.scrollingDeltaX) + abs(e.scrollingDeltaY) > 0.5 else { return }
+        onScroll?(point(e))
     }
 
     override func rightMouseDown(with e: NSEvent) {

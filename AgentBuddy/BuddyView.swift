@@ -36,6 +36,10 @@ struct AvatarView: View {
     var pokedAt: Date? = nil
     var hoverX: CGFloat? = nil
     var message: String = ""
+    /// The stick figure gets the full picture of what the mouse is doing.
+    var stickMouse: StickMouse? = nil
+    /// …and the AI Director's latest decision.
+    var stickDirection: StickDirection? = nil
 
     var body: some View {
         switch kind {
@@ -50,7 +54,7 @@ struct AvatarView: View {
             GeometryReader { geo in
                 let w = geo.size.width * StickScene.canvas.width / 240
                 let h = geo.size.height * StickScene.canvas.height / 190
-                StickScene(activity: activity, t: t, fur: fur, pokedAt: pokedAt, hoverX: hoverX, message: message)
+                StickScene(activity: activity, t: t, fur: fur, mouse: stickMouse ?? StickMouse(pokedAt: pokedAt), direction: stickDirection, message: message)
                     .frame(width: w, height: h)
                     .position(x: geo.size.width - w / 2, y: geo.size.height - h / 2)
             }
@@ -81,6 +85,8 @@ struct PokeBounce: ViewModifier {
 struct BuddyView: View {
     @ObservedObject var watcher: SessionWatcher
     @ObservedObject var interaction: Interaction
+    /// The AI Director (stick figure only); read every frame, so it needn't be observed.
+    var brain: StickBrain? = nil
     @AppStorage("avatarStyle") private var avatar = AvatarKind.cat3d.rawValue
     @AppStorage("catColor") private var catColor = CatColor.orange.rawValue
     @AppStorage("buddySize") private var buddySize = BuddySize.medium.rawValue
@@ -218,7 +224,9 @@ struct BuddyView: View {
                 }
             HStack(alignment: .bottom, spacing: 2) {
                 AvatarView(kind: kind, activity: s.activity, t: t + offset, fur: coat,
-                           pokedAt: interaction.pokes[agent], hoverX: interaction.hoverX(for: agent), message: s.message)
+                           pokedAt: interaction.pokes[agent], hoverX: interaction.hoverX(for: agent), message: s.message,
+                           stickMouse: kind == .stick ? interaction.stickMouse(for: agent) : nil,
+                           stickDirection: kind == .stick ? brain?.direction(for: agent) : nil)
                     .frame(width: w, height: h)
                     .background(GeometryReader { geo in
                         Color.clear.preference(key: AvatarFramesKey.self, value: [agent: geo.frame(in: .named("buddy"))])

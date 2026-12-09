@@ -263,6 +263,8 @@ final class SessionWatcher: ObservableObject {
     private func track(_ url: URL, agent: AgentKind, isSubagent: Bool, modified: Date?) {
         // background probes from menu-bar usage monitors are not real work sessions
         if url.path.contains("ClaudeProbe") || url.path.contains("CodexBar") { return }
+        // nor are the stick figure's own "AI Director" questions to the Claude CLI
+        if url.path.contains("AgentBuddy-StickBrain") { return }
         // only recently changed files are polled; others just keep their place
         if (modified ?? .distantPast) > Date().addingTimeInterval(-hotWindow) { hot.insert(url) } else { hot.remove(url) }
         guard files[url] == nil else { return }

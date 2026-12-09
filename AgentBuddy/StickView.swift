@@ -16,12 +16,26 @@ enum Gag: String, CaseIterable {
     case sleep, dazed, bananaSlip, tableFlip, anvil, working
     // longer "shows"
     case fight, pingPong, duet, escapeTop, tearOut
-    // quick reactions to the mouse (hover / click)
+    // quick reactions to the mouse (hover / click / scroll / dragging the window)
     case hiWave, pokedFall, pokedBoing, pokedSpin
+    case reachCursor, highFive, pokedHead, pokedPaper, pokedAngry, tickled, dragged, dizzy, landed
     // a new message arrives as a letter
     case mailDelivery
 
-    var isInterrupt: Bool { [.hiWave, .pokedFall, .pokedBoing, .pokedSpin].contains(self) }
+    var isInterrupt: Bool {
+        [.hiWave, .pokedFall, .pokedBoing, .pokedSpin, .reachCursor, .highFive, .pokedHead, .pokedPaper,
+         .pokedAngry, .tickled, .dragged, .dizzy, .landed].contains(self)
+    }
+
+    /// How long a click reaction plays before the normal gags resume.
+    var reactionLength: Double {
+        switch self {
+        case .pokedPaper: 2.8
+        case .pokedAngry: 3.0
+        case .highFive, .pokedHead: 1.7
+        default: 1.8
+        }
+    }
 
     static func options(for a: Activity) -> [Gag] {
         switch a {
@@ -42,6 +56,19 @@ enum Gag: String, CaseIterable {
         case .idle: [.coffee, .fight, .juggle, .escapeTop, .pushups, .pingPong, .dance, .tearOut, .kickups, .duet]
         case .sleeping: [.sleep]
         case .oops: [.dazed, .bananaSlip, .tableFlip, .anvil]
+        }
+    }
+
+    /// Animations the AI Director may pick: the activity's own, plus playful extras on a break.
+    static func directable(for a: Activity) -> [Gag] {
+        switch a {
+        case .listening, .sleeping:
+            return []
+        case .idle, .done:
+            return [.coffee, .juggle, .pushups, .dance, .kickups, .backflip, .moonwalk, .dab, .lightbulb, .meditate,
+                    .startled, .explain, .pacing, .fight, .pingPong, .duet, .escapeTop, .tearOut]
+        default:
+            return options(for: a) + [.lightbulb, .startled]
         }
     }
 
@@ -93,6 +120,15 @@ enum Gag: String, CaseIterable {
         case .pokedFall: [0.2, 0.8]
         case .pokedBoing: [0.5]
         case .pokedSpin: [0.3]
+        case .reachCursor: [0.6]
+        case .highFive: [0.1, 0.5, 1.1]
+        case .pokedHead: [0.1, 0.6]
+        case .pokedPaper: [0.2, 0.9, 1.8, 2.4]
+        case .pokedAngry: [0.4, 1.3, 2.4]
+        case .tickled: [0.3, 0.7]
+        case .dragged: [0.3]
+        case .dizzy: [0.1, 0.9]
+        case .landed: [0.15]
         case .sprint: [1.0, 1.0875, 1.175, 1.2625, 1.35, 1.4375, 1.525, 1.6125]
         case .fight: [1.9, 6.75, 12.1, 14.2]
         case .pingPong: [2.2, 7.1, 10.4]
@@ -102,6 +138,24 @@ enum Gag: String, CaseIterable {
         default: [1.3]
         }
     }
+}
+
+// MARK: - Mouse
+
+/// What the mouse is doing to one stick figure. Previews and clips leave it empty.
+struct StickMouse {
+    var hover: CGPoint? = nil          // pointer over the paper, 0...1 both ways (y < 0: over the speech bubble)
+    var hoverSince: Date? = nil
+    var pokedAt: Date? = nil
+    var pokeSpot: CGPoint? = nil       // where the last click landed, 0...1 over the paper
+    var pokeStreak = 1                 // clicks in quick succession
+    var tickledAt: Date? = nil         // last scroll over it
+    var tickleStart: Date? = nil
+    var dragging = false               // the window is being dragged around
+    var dragSince: Date? = nil
+    var dragTilt: Double = 0           // recent drag speed (points per move, + = to the right)
+    var droppedAt: Date? = nil
+    var droppedHard = false            // a wild drag: lands dizzy
 }
 
 // MARK: - Pose
@@ -154,8 +208,40 @@ final class StickAnimator {
 
     /// A random gag when the activity starts, then the next one when its time is up.
     var lastHip: CGPoint { last.hip }
+    var lastPose: StickPose { last }
 
-    func update(_ a: Activity, t: Double, forced: Gag?, interrupt: Gag? = nil, interruptStart: Double? = nil) {
+    /// The reaction to the latest click, decided once per click (where it landed, what was going on).
+    private var pokeKey: Date?
+    private(set) var pokeGag: Gag = .pokedFall
+    private(set) var pokeTarget = CGPoint(x: 120, y: 120)   // the clicked point on the paper
+    private(set) var pokeFromX: CGFloat = 110               // where the figure stood at the time
+
+    func reaction(for poked: Date, decide: () -> (Gag, CGPoint)) -> Gag {
+        if pokeKey != poked {
+            pokeKey = poked
+            let (g, spot) = decide()
+            pokeGag = g
+            pokeTarget = spot
+            pokeFromX = last.hip.x
+        }
+        return pokeGag
+    }
+
+    /// The AI Director's latest pick (each decision plays once), and where its ground doodle stands.
+    private var directedKey: UUID?
+    private var doodleKey: UUID?
+    private(set) var doodleX: CGFloat = 192
+
+    func doodleSpot(for id: UUID) -> CGFloat {
+        if doodleKey != id {
+            doodleKey = id
+            doodleX = last.hip.x < 120 ? 194 : 46   // on the side away from the figure
+        }
+        return doodleX
+    }
+
+    func update(_ a: Activity, t: Double, forced: Gag?, interrupt: Gag? = nil, interruptStart: Double? = nil,
+                directed: Gag? = nil, directedKey key: UUID? = nil) {
         if let forced {
             if gag != forced || !hasPose { gag = forced; gagStart = 0; blendFrom = last }
             return
@@ -168,16 +254,24 @@ final class StickAnimator {
         }
         // a mouse reaction takes over for a moment, then the normal gags resume
         if let interrupt {
-            if gag != interrupt { pick(interrupt, interruptStart ?? t) }
+            // a new click restarts the reaction even when it's the same one again
+            let restart = interruptStart.map { abs($0 - gagStart) > 0.08 } ?? false
+            if gag != interrupt || restart { pick(interrupt, interruptStart ?? t) }
             return
         }
         if gag.isInterrupt { pick(options[index % options.count], t) }
+        if let d = directed, let key, key != directedKey {
+            directedKey = key
+            if let i = options.firstIndex(of: d) { index = i }
+            if d != gag { pick(d, t) }
+        }
         if let r = Self.request, let i = options.firstIndex(of: r) {
             Self.request = nil
             index = i
             pick(r, t)
         }
-        if t - gagStart > gag.duration && options.count > 1 {
+        // (a picked animation from outside the activity's own set also ends after its time)
+        if t - gagStart > gag.duration && (options.count > 1 || !options.contains(gag)) {
             index += 1
             pick(options[index % options.count], t)
         }
@@ -200,9 +294,10 @@ struct StickScene: View {
     var fur: CatColor = .orange
     /// Previews can pin a gag; live it rotates by itself.
     var forcedGag: Gag? = nil
-    /// Mouse reactions: when it was last clicked, and the mouse x over it (0...1).
-    var pokedAt: Date? = nil
-    var hoverX: CGFloat? = nil
+    /// What the mouse is doing to it: hovering, clicks, scrolling, dragging the window.
+    var mouse = StickMouse()
+    /// The AI Director's latest decision for this figure, if it's on.
+    var direction: StickDirection? = nil
     /// Start of the newest message, shown on the letter during "new task".
     var message: String = ""
     /// Clip rendering passes one animator for all frames, so poses blend from frame to frame.
@@ -211,6 +306,10 @@ struct StickScene: View {
     var bare = false
     /// Clip rendering: pin the hour (sun or moon on the page) instead of using the real clock.
     static var hourOverride: Int?
+    /// Pin the month (seasonal scenery) instead of using the real date.
+    static var monthOverride: Int?
+    static var month: Int { monthOverride ?? Calendar.current.component(.month, from: Date()) }
+    static var isWinter: Bool { [12, 1, 2].contains(month) }
     @State private var ownAnimator = StickAnimator()
     private var animator: StickAnimator { driver ?? ownAnimator }
 
@@ -252,17 +351,16 @@ struct StickScene: View {
     private func draw(_ ctx: inout GraphicsContext) {
         let G = Self.ground
         var interrupt: Gag?, interruptStart: Double?
-        if forcedGag == nil {
-            if let poked = pokedAt, Date().timeIntervalSince(poked) < 1.8 {
-                let age = Date().timeIntervalSince(poked)
-                interrupt = [Gag.pokedFall, .pokedBoing, .pokedSpin][Int(poked.timeIntervalSince1970 * 10) % 3]
-                interruptStart = t - age
-            } else if hoverX != nil, [.idle, .sleeping, .done].contains(activity),
-                      !Gag.shows.contains(animator.gag) {
-                interrupt = .hiWave   // says hi to the mouse (but never interrupts a show)
-            }
+        if forcedGag == nil, let r = mouseReaction() {
+            interrupt = r.gag
+            interruptStart = r.start
         }
-        animator.update(activity, t: t, forced: forcedGag, interrupt: interrupt, interruptStart: interruptStart)
+        var directed: Gag?
+        if let d = direction, let g = d.gag, Date().timeIntervalSince(d.at) < 20, Gag.directable(for: activity).contains(g) {
+            directed = g
+        }
+        animator.update(activity, t: t, forced: forcedGag, interrupt: interrupt, interruptStart: interruptStart,
+                        directed: directed, directedKey: direction?.id)
         let gag = animator.gag
         let lt = forcedGag != nil ? t : t - animator.gagStart   // time into this gag
 
@@ -281,6 +379,7 @@ struct StickScene: View {
             paper.stroke(groundLine, with: .color(.black.opacity(0.18)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
         }
         drawSet(&paper, gag, lt)
+        if let d = direction, !bare { drawDoodle(&paper, d, head: nil) }
         if gag == .tearOut { drawTear(&ctx, lt) }
 
         // figures: inside the paper, or free to leave it during some shows
@@ -293,7 +392,297 @@ struct StickScene: View {
         }
         figureShadow(&stage, pose)
         drawFigure(&stage, pose, gag, lt)
+        if !bare { drawFlyer(&paper) }
         drawEffects(&stage, pose, gag, lt)
+        if let d = direction, !bare {
+            let head = world(skeleton(pose).head, pose)
+            drawDoodle(&stage, d, head: head)
+            drawSay(&ctx, d, head: head)
+        }
+    }
+
+    // MARK: mouse
+
+    /// The mouse pointer in paper coordinates, while it's over this figure.
+    private var cursor: CGPoint? { mouse.hover.map { CGPoint(x: $0.x * 240, y: $0.y * 190) } }
+
+    /// A reaction to the mouse that takes over for a moment, and when (in t) it started.
+    private func mouseReaction() -> (gag: Gag, start: Double?)? {
+        let now = Date(), m = mouse
+        func age(_ d: Date?) -> Double { now.timeIntervalSince(d ?? now) }
+        if m.dragging { return (.dragged, t - age(m.dragSince)) }
+        if let d = m.droppedAt, age(d) < (m.droppedHard ? 2.4 : 0.6) {
+            let g: Gag = m.droppedHard ? .dizzy : .landed
+            return (g, t - age(d))
+        }
+        if let poked = m.pokedAt, age(poked) < 4 {
+            let g = animator.reaction(for: poked) { decidePoke(m) }
+            if age(poked) < g.reactionLength { return (g, t - age(poked)) }
+        }
+        if let last = m.tickledAt, age(last) < 0.9 {
+            return (.tickled, t - age(m.tickleStart ?? last))
+        }
+        // on a break, it says hi to the mouse; stay a while and it reaches for a high five
+        // (but it never interrupts a show)
+        if m.hover != nil, [.idle, .sleeping, .done].contains(activity), !Gag.shows.contains(animator.gag) {
+            let hovered = age(m.hoverSince)
+            if hovered > 2.2 { return (.reachCursor, t - (hovered - 2.2)) }
+            return (.hiWave, nil)
+        }
+        return nil
+    }
+
+    /// What a click does depends on where it lands and what was going on.
+    private func decidePoke(_ m: StickMouse) -> (Gag, CGPoint) {
+        let pose = animator.lastPose
+        let spot = m.pokeSpot.map { CGPoint(x: $0.x * 240, y: $0.y * 190) } ?? pose.hip
+        if m.pokeStreak >= 4 { return (.pokedAngry, spot) }                 // enough poking!
+        if animator.gag == .reachCursor { return (.highFive, spot) }        // it was waiting for this
+        let head = world(skeleton(pose).head, pose)
+        if hypot(spot.x - head.x, spot.y - head.y) < headR * pose.scale + 7 { return (.pokedHead, spot) }
+        let onPaper = spot.x > 14 && spot.x < 226 && spot.y > 24 && spot.y < Self.ground + 6
+        if onPaper && abs(spot.x - pose.hip.x) > 44 { return (.pokedPaper, spot) }
+        // the AI Director may have decided how it takes the next poke
+        if let d = direction, let g = d.nextPoke, Date().timeIntervalSince(d.at) < 180 { return (g, spot) }
+        let pick = [Gag.pokedFall, .pokedBoing, .pokedSpin][Int((m.pokedAt ?? Date()).timeIntervalSince1970 * 10) % 3]
+        return (pick, spot)
+    }
+
+    /// Which way the eyes look (in the figure's own frame): at the mouse, or at a passing butterfly.
+    private func gaze(_ p: StickPose, _ sk: Skeleton) -> CGVector {
+        guard let target = cursor ?? butterfly()?.pos else { return .zero }
+        let head = world(sk.head, p)
+        let wx = target.x - head.x, wy = target.y - head.y
+        let r = -p.rotation * .pi / 180
+        var dx = wx * cos(r) - wy * sin(r)
+        let dy = wx * sin(r) + wy * cos(r)
+        if p.facing < 0 { dx = -dx }
+        let d = max(hypot(dx, dy), 1)
+        return CGVector(dx: dx / d * 2.2, dy: dy / d * 2)
+    }
+
+    // MARK: AI Director
+
+    /// What it says, in a speech balloon above its head (typed out letter by letter), or "•••" while thinking.
+    private func drawSay(_ ctx: inout GraphicsContext, _ d: StickDirection, head: CGPoint) {
+        let age = Date().timeIntervalSince(d.at)
+        let font = Font.system(size: 9.5, weight: .semibold, design: .rounded)
+        let full: String, shown: String
+        if d.thinking {
+            full = "•••"
+            shown = String(repeating: "•", count: Int(t * 3) % 3 + 1)
+        } else {
+            guard !d.line.isEmpty, age < d.hold else { return }
+            full = d.line
+            shown = String(d.line.prefix(min(d.line.count, Int(age * 30) + 1)))
+        }
+        let pop = min(1, age / 0.15)
+        let fade = d.thinking ? 1 : min(1, (d.hold - age) / 0.4)
+        // sized for the whole line, so the balloon doesn't grow while it types
+        let size = ctx.resolve(Text(full).font(font)).measure(in: CGSize(width: 130, height: 90))
+        var box = CGRect(x: head.x - size.width / 2 - 7, y: head.y - 30 - size.height - 8,
+                         width: size.width + 14, height: size.height + 8)
+        box.origin.x = min(max(box.minX, -92), 236 - box.width)
+        box.origin.y = max(box.minY, -56)
+        var g = ctx
+        g.opacity = fade
+        g.translateBy(x: box.midX, y: box.maxY)
+        g.scaleBy(x: pop, y: pop)
+        g.translateBy(x: -box.midX, y: -box.maxY)
+        var tail = Path()
+        let tx = min(max(head.x, box.minX + 10), box.maxX - 10)
+        tail.move(to: CGPoint(x: tx - 5, y: box.maxY - 1))
+        tail.addLine(to: CGPoint(x: head.x, y: head.y - 15))
+        tail.addLine(to: CGPoint(x: tx + 5, y: box.maxY - 1))
+        let balloon = Path(roundedRect: box, cornerRadius: 8)
+        g.fill(tail, with: .color(.white))
+        g.stroke(tail, with: .color(ink.opacity(0.45)), lineWidth: 1.2)
+        g.fill(balloon, with: .color(.white))
+        g.stroke(balloon, with: .color(ink.opacity(0.45)), lineWidth: 1.2)
+        var cover = Path() // hides the balloon outline where the tail joins it
+        cover.move(to: CGPoint(x: tx - 4, y: box.maxY - 0.6)); cover.addLine(to: CGPoint(x: tx + 4, y: box.maxY - 0.6))
+        g.stroke(cover, with: .color(.white), lineWidth: 2)
+        g.draw(Text(shown).font(font).foregroundColor(Color(white: 0.15)), in: box.insetBy(dx: 7, dy: 4))
+    }
+
+    /// Props the AI draws on the paper. Ground ones stand beside the figure (drawn behind it),
+    /// floating ones hover over its head (drawn in front).
+    private func drawDoodle(_ ctx: inout GraphicsContext, _ d: StickDirection, head: CGPoint?) {
+        guard let kind = d.doodle, kind.floats == (head != nil) else { return }
+        let age = Date().timeIntervalSince(d.at)
+        let life = max(d.hold, 6) + 3
+        guard age < life else { return }
+        let G = Self.ground
+        let pop = age < 0.3 ? smooth(age / 0.3) * 1.15 : age < 0.45 ? 1.15 - 0.15 * smooth((age - 0.3) / 0.15) : 1
+        let bob = CGFloat(sin(t * 3)) * 2
+        var g = ctx
+        g.opacity = min(1, (life - age) / 0.6)
+        /// A context moved to `c` and popped in from there.
+        func at(_ c: CGPoint) -> GraphicsContext {
+            var h = g
+            h.translateBy(x: c.x, y: c.y)
+            h.scaleBy(x: max(0.01, pop), y: max(0.01, pop))
+            return h
+        }
+        let x = head == nil ? animator.doodleSpot(for: d.id) : 0
+        let line = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+        switch kind {
+        case .sign:
+            let h = at(CGPoint(x: x, y: G))
+            var post = Path(); post.move(to: .zero); post.addLine(to: CGPoint(x: 0, y: -32))
+            h.stroke(post, with: .color(wood), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            let board = CGRect(x: -28, y: -54, width: 56, height: 22)
+            h.fill(Path(roundedRect: board, cornerRadius: 3), with: .color(Color(red: 0.95, green: 0.85, blue: 0.62)))
+            h.stroke(Path(roundedRect: board, cornerRadius: 3), with: .color(wood), lineWidth: 1.8)
+            h.draw(Text(d.signText.uppercased()).font(.system(size: d.signText.count > 9 ? 6.5 : 8, weight: .heavy, design: .rounded))
+                .foregroundColor(Color(red: 0.35, green: 0.22, blue: 0.12)), at: CGPoint(x: 0, y: board.midY))
+        case .trophy:
+            let h = at(CGPoint(x: x, y: G))
+            let gold = Color(red: 0.98, green: 0.76, blue: 0.2)
+            for side in [CGFloat(-1), 1] {
+                h.stroke(Path(ellipseIn: CGRect(x: side * 9 - 4, y: -35, width: 8, height: 9)), with: .color(gold), lineWidth: 2)
+            }
+            h.fill(Path(roundedRect: CGRect(x: -9, y: -38, width: 18, height: 15), cornerRadius: 6), with: .color(gold))
+            h.fill(Path(CGRect(x: -2, y: -24, width: 4, height: 10)), with: .color(gold))
+            h.fill(Path(roundedRect: CGRect(x: -9, y: -15, width: 18, height: 5), cornerRadius: 1.5), with: .color(wood))
+            let tw = abs(sin(t * 4))
+            h.draw(Text("✦").font(.system(size: 6 + 4 * tw)).foregroundColor(.yellow), at: CGPoint(x: 11, y: -42))
+        case .flower:
+            let h = at(CGPoint(x: x, y: G))
+            let sway = CGFloat(sin(t * 1.6)) * 3
+            var stem = Path(); stem.move(to: .zero)
+            stem.addQuadCurve(to: CGPoint(x: sway, y: -28), control: CGPoint(x: -4, y: -14))
+            h.stroke(stem, with: .color(Color(red: 0.3, green: 0.6, blue: 0.3)), style: line)
+            for i in 0..<5 {
+                let a = Double(i) * 2 * .pi / 5 + t * 0.3
+                let c = CGPoint(x: sway + CGFloat(cos(a)) * 5, y: -32 + CGFloat(sin(a)) * 5)
+                h.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(Color(red: 0.98, green: 0.55, blue: 0.7)))
+            }
+            h.fill(Path(ellipseIn: CGRect(x: sway - 3, y: -35, width: 6, height: 6)), with: .color(.yellow))
+        case .bug:
+            let bx = x + CGFloat(sin(age * 1.4)) * 18
+            let h = at(CGPoint(x: bx, y: G - 4))
+            let wiggle = CGFloat(sin(t * 30))
+            var legs = Path()
+            for i in -1...1 {
+                legs.move(to: CGPoint(x: CGFloat(i) * 3, y: 0)); legs.addLine(to: CGPoint(x: CGFloat(i) * 3 - 2 + wiggle, y: 4))
+            }
+            h.stroke(legs, with: .color(.black.opacity(0.7)), lineWidth: 1.2)
+            h.fill(Path(ellipseIn: CGRect(x: -6, y: -4, width: 12, height: 7)), with: .color(Color(red: 0.7, green: 0.15, blue: 0.15)))
+            var ant = Path(); ant.move(to: CGPoint(x: 5, y: -2)); ant.addLine(to: CGPoint(x: 9, y: -6))
+            h.stroke(ant, with: .color(.black.opacity(0.7)), lineWidth: 1)
+        case .fire:
+            let h = at(CGPoint(x: x, y: G))
+            for (i, fx) in [CGFloat(-8), 0, 8].enumerated() {
+                let tall = CGFloat(18 + (i == 1 ? 8 : 0)) + CGFloat(sin(t * 11 + Double(i) * 2)) * 4
+                for (scale, color) in [(CGFloat(1), Color.orange), (CGFloat(0.55), Color.yellow)] {
+                    var f = Path()
+                    f.move(to: CGPoint(x: fx, y: 0))
+                    f.addQuadCurve(to: CGPoint(x: fx, y: -tall * scale), control: CGPoint(x: fx - 8 * scale, y: -tall * scale * 0.4))
+                    f.addQuadCurve(to: CGPoint(x: fx, y: 0), control: CGPoint(x: fx + 8 * scale, y: -tall * scale * 0.4))
+                    h.fill(f, with: .color(color.opacity(0.85)))
+                }
+            }
+        case .rocket:
+            let lift = CGFloat(max(0, age - 1.2) * max(0, age - 1.2) * 30)   // sits a moment, then launches
+            let h = at(CGPoint(x: x, y: G - 2 - lift))
+            if age > 1.0 {
+                let flick = CGFloat(abs(sin(t * 25))) * 5
+                var flame = Path()
+                flame.move(to: CGPoint(x: -4, y: 0)); flame.addLine(to: CGPoint(x: 0, y: 10 + flick)); flame.addLine(to: CGPoint(x: 4, y: 0))
+                h.fill(flame, with: .color(.orange))
+            }
+            h.fill(Path(roundedRect: CGRect(x: -5, y: -22, width: 10, height: 22), cornerRadius: 3), with: .color(.white))
+            h.stroke(Path(roundedRect: CGRect(x: -5, y: -22, width: 10, height: 22), cornerRadius: 3), with: .color(ink), lineWidth: 1.5)
+            var nose = Path()
+            nose.move(to: CGPoint(x: -5, y: -20)); nose.addLine(to: CGPoint(x: 0, y: -30)); nose.addLine(to: CGPoint(x: 5, y: -20)); nose.closeSubpath()
+            h.fill(nose, with: .color(.red))
+            h.fill(Path(ellipseIn: CGRect(x: -2.5, y: -15, width: 5, height: 5)), with: .color(.cyan))
+            for side in [CGFloat(-1), 1] {
+                var fin = Path()
+                fin.move(to: CGPoint(x: side * 5, y: -6)); fin.addLine(to: CGPoint(x: side * 10, y: 1)); fin.addLine(to: CGPoint(x: side * 5, y: 0)); fin.closeSubpath()
+                h.fill(fin, with: .color(.red))
+            }
+        case .checkmark:
+            let h = at(CGPoint(x: x, y: G - 30))
+            var tick = Path()
+            tick.move(to: CGPoint(x: -14, y: -2)); tick.addLine(to: CGPoint(x: -4, y: 10)); tick.addLine(to: CGPoint(x: 16, y: -18))
+            h.stroke(tick.trimmedPath(from: 0, to: min(1, age / 0.5)), with: .color(.green), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+        case .heart:
+            guard let hd = head else { return }
+            let beat = 1 + 0.12 * abs(sin(t * 6))
+            var h = at(CGPoint(x: hd.x + 18, y: hd.y - 28 + bob))
+            h.scaleBy(x: beat, y: beat)
+            let red = Color(red: 0.92, green: 0.25, blue: 0.35)
+            h.fill(Path(ellipseIn: CGRect(x: -7.5, y: -6, width: 8, height: 8)), with: .color(red))
+            h.fill(Path(ellipseIn: CGRect(x: -0.5, y: -6, width: 8, height: 8)), with: .color(red))
+            var tip = Path()
+            tip.move(to: CGPoint(x: -7.2, y: -0.5)); tip.addLine(to: CGPoint(x: 7.2, y: -0.5)); tip.addLine(to: CGPoint(x: 0, y: 8)); tip.closeSubpath()
+            h.fill(tip, with: .color(red))
+        case .rainCloud:
+            guard let hd = head else { return }
+            let h = at(CGPoint(x: hd.x, y: hd.y - 36))
+            for i in 0..<4 { // rain falling on its head
+                let ph = fract(t * 1.8 + Double(i) / 4)
+                let rx = CGFloat(-9 + i * 6)
+                var drop = Path(); drop.move(to: CGPoint(x: rx, y: 4 + CGFloat(ph) * 16)); drop.addLine(to: CGPoint(x: rx - 1, y: 8 + CGFloat(ph) * 16))
+                h.stroke(drop, with: .color(Color(red: 0.4, green: 0.6, blue: 0.95).opacity(1 - ph)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+            }
+            for (cx, cy, r) in [(CGFloat(-8), CGFloat(0), CGFloat(6)), (0, -4, 8), (9, 0, 6)] {
+                h.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)), with: .color(Color(white: 0.6)))
+            }
+        case .question:
+            guard let hd = head else { return }
+            let h = at(CGPoint(x: hd.x + 18, y: hd.y - 30 + bob))
+            h.draw(Text("?").font(.system(size: 22, weight: .heavy, design: .rounded)).foregroundColor(accent), at: .zero)
+        case .arrow:
+            guard let hd = head else { return }
+            let h = at(CGPoint(x: hd.x, y: hd.y - 20 + bob))
+            var arrow = Path()
+            arrow.move(to: CGPoint(x: 0, y: -34)); arrow.addLine(to: CGPoint(x: 0, y: -4))
+            arrow.move(to: CGPoint(x: -6, y: -11)); arrow.addLine(to: CGPoint(x: 0, y: -4)); arrow.addLine(to: CGPoint(x: 6, y: -11))
+            h.stroke(arrow, with: .color(.red), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+            h.draw(Text("me!").font(.system(size: 8, weight: .heavy, design: .rounded)).foregroundColor(.red), at: CGPoint(x: 0, y: -40))
+        }
+    }
+
+    // MARK: visitors
+
+    /// Now and then a butterfly (a little bird in winter) drifts across the page during a break.
+    private func butterfly() -> (pos: CGPoint, flap: Double)? {
+        guard forcedGag == nil, !bare, [.idle, .done].contains(activity) else { return nil }
+        let cycle = 34.0, life = 13.0
+        let c = t - floor(t / cycle) * cycle
+        guard c < life else { return nil }
+        let k = c / life
+        let x = -14 + 268 * k + sin(t * 1.3) * 14
+        let y = 64 + sin(t * 0.9) * 24 + sin(t * 3.4) * 5
+        return (CGPoint(x: x, y: y), t * 24)
+    }
+
+    private func drawFlyer(_ ctx: inout GraphicsContext) {
+        guard let b = butterfly() else { return }
+        let c = b.pos
+        let w = abs(sin(b.flap))
+        if Self.isWinter {
+            var bird = Path()
+            let tipY = c.y - 5 * w + 2
+            bird.move(to: CGPoint(x: c.x - 8, y: tipY))
+            bird.addQuadCurve(to: c, control: CGPoint(x: c.x - 3, y: c.y - 6 * w))
+            bird.addQuadCurve(to: CGPoint(x: c.x + 8, y: tipY), control: CGPoint(x: c.x + 3, y: c.y - 6 * w))
+            ctx.stroke(bird, with: .color(ink.opacity(0.7)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            return
+        }
+        var g = ctx
+        g.translateBy(x: c.x, y: c.y)
+        g.scaleBy(x: max(0.15, w), y: 1)
+        let upper = Color(red: 0.95, green: 0.55, blue: 0.75), lower = Color(red: 0.7, green: 0.5, blue: 0.95)
+        for left in [true, false] {
+            g.fill(Path(ellipseIn: CGRect(x: left ? -8 : 0, y: -7, width: 8, height: 8)), with: .color(upper.opacity(0.85)))
+            g.fill(Path(ellipseIn: CGRect(x: left ? -6 : 0, y: 0, width: 6, height: 6)), with: .color(lower.opacity(0.85)))
+        }
+        var body = Path(); body.move(to: CGPoint(x: 0, y: -5)); body.addLine(to: CGPoint(x: 0, y: 5))
+        g.stroke(body, with: .color(Color(white: 0.25)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
     }
 
     private func figureShadow(_ ctx: inout GraphicsContext, _ p: StickPose) {
@@ -373,6 +762,70 @@ struct StickScene: View {
             var g = Path()
             g.move(to: CGPoint(x: x - 3, y: G - 5)); g.addLine(to: CGPoint(x: x, y: G)); g.addLine(to: CGPoint(x: x + 3, y: G - 6))
             ctx.stroke(g, with: .color(Color(red: 0.3, green: 0.62, blue: 0.35).opacity(0.35)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+        }
+        drawSeason(&ctx, night: !(6..<18).contains(hour), sway: sway)
+    }
+
+    /// The page follows the real calendar: snow in winter, petals in spring,
+    /// fireflies on summer nights, falling leaves in autumn.
+    private func drawSeason(_ ctx: inout GraphicsContext, night: Bool, sway: Double) {
+        let G = Self.ground
+        func drifting(_ n: Int, speed: Double, _ draw: (inout GraphicsContext, CGPoint, Double, Int) -> Void) {
+            for i in 0..<n {
+                let seed = Double(i) * 7.31 + 0.5
+                let fall = fract(t * speed * (0.8 + 0.4 * fract(seed * 1.7)) + fract(seed * 3.7))
+                let x = 10 + fract(seed * 1.93) * 220 + sin(t * 0.8 + seed) * 10
+                let y = 14 + fall * Double(G - 16)
+                draw(&ctx, CGPoint(x: x, y: y), seed, i)
+            }
+        }
+        switch Self.month {
+        case 12, 1, 2: // snow, drifts on the ground and a snowy tree top
+            let snow = Color(red: 0.6, green: 0.72, blue: 0.92)
+            drifting(16, speed: 0.06) { g, c, seed, _ in
+                let r = 1.3 + fract(seed * 5.1) * 1.5
+                g.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(snow.opacity(0.6)))
+            }
+            for (cx, w) in [(CGFloat(52), CGFloat(40)), (118, 24), (196, 46)] {
+                var drift = Path()
+                drift.move(to: CGPoint(x: cx - w / 2, y: G + 1))
+                drift.addQuadCurve(to: CGPoint(x: cx + w / 2, y: G + 1), control: CGPoint(x: cx, y: G - 11))
+                drift.closeSubpath()
+                ctx.fill(drift, with: .color(.white))
+                ctx.stroke(drift, with: .color(snow.opacity(0.55)), lineWidth: 1.2)
+            }
+            var cap = Path()
+            cap.addArc(center: CGPoint(x: 32 + sway, y: G - 38), radius: 9, startAngle: .degrees(200), endAngle: .degrees(340), clockwise: false)
+            ctx.stroke(cap, with: .color(.white), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+            ctx.stroke(cap, with: .color(snow.opacity(0.5)), lineWidth: 0.8)
+        case 3, 4, 5: // cherry petals
+            drifting(8, speed: 0.04) { g, c, seed, _ in
+                var p = g
+                p.translateBy(x: c.x, y: c.y)
+                p.rotate(by: .radians(t * 1.5 + seed))
+                p.fill(Path(ellipseIn: CGRect(x: -3.5, y: -2, width: 7, height: 4)), with: .color(Color(red: 0.98, green: 0.62, blue: 0.75).opacity(0.65)))
+            }
+        case 9, 10, 11: // autumn leaves, tumbling
+            let colors = [Color.orange, Color(red: 0.85, green: 0.3, blue: 0.2), Color(red: 0.9, green: 0.7, blue: 0.15)]
+            drifting(7, speed: 0.045) { g, c, seed, i in
+                var p = g
+                p.translateBy(x: c.x, y: c.y)
+                p.rotate(by: .radians(sin(t * 2 + seed) * 1.4))
+                p.fill(Path(ellipseIn: CGRect(x: -4.5, y: -2.2, width: 9, height: 4.4)), with: .color(colors[i % 3].opacity(0.6)))
+                var vein = Path(); vein.move(to: CGPoint(x: -4, y: 0)); vein.addLine(to: CGPoint(x: 4, y: 0))
+                p.stroke(vein, with: .color(.brown.opacity(0.4)), lineWidth: 0.6)
+            }
+        default: // summer nights: fireflies
+            guard night else { return }
+            for i in 0..<6 {
+                let seed = Double(i) * 2.9 + 0.3
+                let x = 40 + fract(seed * 1.3) * 170 + sin(t * 0.5 + seed) * 20
+                let y = Double(G) - 30 - fract(seed * 2.1) * 60 + cos(t * 0.7 + seed) * 10
+                let glow = max(0, sin(t * 1.7 + seed * 4))
+                ctx.fill(Path(ellipseIn: CGRect(x: x - 5, y: y - 5, width: 10, height: 10)), with: .color(Color.yellow.opacity(0.2 * glow)))
+                ctx.fill(Path(ellipseIn: CGRect(x: x - 1.5, y: y - 1.5, width: 3, height: 3)),
+                         with: .color(Color(red: 0.95, green: 0.82, blue: 0.2).opacity(0.3 + 0.7 * glow)))
+            }
         }
     }
 
@@ -607,7 +1060,9 @@ struct StickScene: View {
         let headRect = CGRect(x: sk.head.x - headR, y: sk.head.y - headR, width: headR * 2, height: headR * 2)
         if part(0) >= 1 {
             g.fill(Path(ellipseIn: headRect), with: .color(ink))
-            if reveal >= 1 { drawFace(&g, sk.head, friend ? friendEyes(gag, lt) : eyes(gag, lt)) }
+            if reveal >= 1 {
+                drawFace(&g, sk.head, friend ? friendEyes(gag, lt) : moodEyes(eyes(gag, lt)), look: friend ? .zero : gaze(p, sk))
+            }
         } else if part(0) > 0 {
             g.stroke(Path(ellipseIn: headRect).trimmedPath(from: 0, to: part(0)), with: .color(ink), lineWidth: 3)
         }
@@ -618,6 +1073,7 @@ struct StickScene: View {
             case .moonwalk: drawFedora(&g, sk.head)
             default: break
             }
+            if Self.isWinter && reveal >= 1 { drawScarf(&g, sk) }
         }
         stroke(chain([sk.shoulder, sk.elbowF, sk.handF]), 4, ink)
         if reveal >= 1 { drawHeld(&g, sk, gag, lt, friend: friend) }
@@ -634,6 +1090,18 @@ struct StickScene: View {
 
     private enum Eyes { case dot, closed, happy, cross, wide, angry }
 
+    /// The AI's mood shows in the eyes, when the animation doesn't already set them.
+    private func moodEyes(_ e: Eyes) -> Eyes {
+        guard e == .dot, let d = direction, let mood = d.mood, Date().timeIntervalSince(d.at) < 45 else { return e }
+        switch mood {
+        case .happy, .excited, .proud: return .happy
+        case .grumpy: return .angry
+        case .worried: return .wide
+        case .sleepy: return .closed
+        case .focused: return .dot
+        }
+    }
+
     private func eyes(_ gag: Gag, _ lt: Double) -> Eyes {
         switch gag {
         case .sleep, .meditate: return .closed
@@ -647,6 +1115,13 @@ struct StickScene: View {
         case .hiWave, .pokedSpin: return .happy
         case .mailDelivery: return lt < 0.95 ? .wide : (lt > 2.2 && lt < 3.6) ? .happy : .dot
         case .pokedBoing: return .wide
+        case .highFive, .tickled: return .happy
+        case .reachCursor: return .dot
+        case .pokedHead: return lt < 0.7 ? .cross : .dot
+        case .pokedPaper: return lt < 0.4 ? .wide : .dot
+        case .pokedAngry: return lt < 2.0 ? .angry : .closed
+        case .dragged: return .wide
+        case .dizzy: return .cross
         case .pokedFall: return lt > 0.4 && lt < 1.3 ? .cross : .wide
         case .fight: return lt < 3.6 ? .dot : .angry
         case .duet: return lt < 3.6 ? .dot : .happy
@@ -656,8 +1131,9 @@ struct StickScene: View {
         }
     }
 
-    private func drawFace(_ g: inout GraphicsContext, _ h: CGPoint, _ kind: Eyes) {
-        let eye = CGPoint(x: h.x + 4.5, y: h.y - 2)
+    private func drawFace(_ g: inout GraphicsContext, _ h: CGPoint, _ kind: Eyes, look: CGVector = .zero) {
+        // open eyes glance toward whatever it's watching
+        let eye = CGPoint(x: h.x + 4.5 + look.dx, y: h.y - 2 + look.dy)
         let white = Color.white
         let thin = StrokeStyle(lineWidth: 1.6, lineCap: .round)
         switch kind {
@@ -693,6 +1169,23 @@ struct StickScene: View {
                 g.fill(Path(ellipseIn: CGRect(x: eye.x - 1.8, y: eye.y - 2.4, width: 3.6, height: 4.8)), with: .color(white))
             }
         }
+    }
+
+    /// Winter: a red scarf, its loose end flapping behind.
+    private func drawScarf(_ g: inout GraphicsContext, _ sk: Skeleton) {
+        let n = sk.neck
+        let red = Color(red: 0.86, green: 0.22, blue: 0.26)
+        var wrap = Path()
+        wrap.move(to: CGPoint(x: n.x - 5, y: n.y + 1)); wrap.addLine(to: CGPoint(x: n.x + 5, y: n.y + 3))
+        g.stroke(wrap, with: .color(red), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        let flap = CGFloat(sin(t * 7)) * 2.5
+        var end = Path()
+        end.move(to: CGPoint(x: n.x - 3, y: n.y + 2))
+        end.addQuadCurve(to: CGPoint(x: n.x - 14, y: n.y + 8 + flap), control: CGPoint(x: n.x - 9, y: n.y + flap))
+        g.stroke(end, with: .color(red), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        var stripe = Path()
+        stripe.move(to: CGPoint(x: n.x - 11, y: n.y + 4 + flap)); stripe.addLine(to: CGPoint(x: n.x - 11, y: n.y + 8 + flap))
+        g.stroke(stripe, with: .color(.white.opacity(0.8)), lineWidth: 1.2)
     }
 
     private func drawGlasses(_ g: inout GraphicsContext, _ h: CGPoint) {
@@ -1160,7 +1653,7 @@ struct StickScene: View {
         case .mailDelivery:
             p = mailPose(lt)
         case .hiWave:
-            let cursorX = (hoverX ?? 0.5) * 240
+            let cursorX = cursor?.x ?? 120
             p.hip = CGPoint(x: min(210, max(30, animator.lastHip.x)), y: standY)
             p.facing = cursorX >= p.hip.x ? 1 : -1
             p.handFront = CGVector(dx: 16, dy: -34 + sin(lt * 14) * 5)
@@ -1200,6 +1693,130 @@ struct StickScene: View {
             p.facing = lt < 1.3 ? cos(lt * 14) : 1
             p.handFront = CGVector(dx: 26, dy: -6); p.handBack = CGVector(dx: -26, dy: -6)
             p.footFront = CGVector(dx: 6, dy: 49); p.footBack = CGVector(dx: -6, dy: 49)
+        case .reachCursor: // walks under the mouse pointer and reaches up for it
+            let c = cursor ?? CGPoint(x: 160, y: 70)
+            let here = min(206, max(34, animator.lastHip.x))
+            let goal = min(206, max(34, c.x - (c.x >= here ? 18 : -18)))
+            let step = max(-1.8, min(1.8, goal - here))
+            p.hip = CGPoint(x: here + step, y: standY)
+            p.facing = c.x >= p.hip.x ? 1 : -1
+            if abs(goal - here) > 3 {
+                stepLegs(&p, lt, stride: 9)
+            } else if c.y < 52 {
+                p.hip.y -= CGFloat(abs(sin(lt * 7))) * 7      // too high: hops for it
+            }
+            p.head = -Double(max(-10, min(30, (standY - c.y) * 0.25)))
+            p.handFront = reach(p, c)
+            p.handBack = CGVector(dx: -10, dy: 28)
+        case .highFive: // jumps up and slaps the pointer
+            let x = min(206, max(34, animator.pokeFromX))
+            let spot = animator.pokeTarget
+            p.hip = CGPoint(x: x, y: standY)
+            p.facing = spot.x >= x ? 1 : -1
+            if lt < 0.15 {
+                let k = smooth(lt / 0.15)
+                p.hip.y += CGFloat(8 * k)
+                p.footFront = CGVector(dx: 10, dy: 50 - 8 * k); p.footBack = CGVector(dx: -10, dy: 50 - 8 * k)
+                p.handFront = CGVector(dx: 14, dy: -20); p.handBack = CGVector(dx: -12, dy: 20)
+            } else if lt < 0.75 {
+                p.hip.y -= CGFloat(sin((lt - 0.15) / 0.6 * .pi)) * 22
+                p.handFront = reach(p, spot)
+                p.handBack = CGVector(dx: -16, dy: 8)
+                p.footFront = CGVector(dx: 6, dy: 42); p.footBack = CGVector(dx: -8, dy: 44)
+                p.head = -16
+            } else { // lands, fist pump
+                let k = lt - 0.75
+                p.hip.y -= CGFloat(abs(sin(k * 9)) * 4 * max(0, 1 - k))
+                p.handFront = CGVector(dx: 8, dy: -38 + sin(k * 14) * 4)
+                p.handBack = CGVector(dx: -10, dy: 26)
+                p.head = -10
+            }
+        case .pokedHead: // bonked on the head: rubs the bump
+            let x = min(206, max(34, animator.pokeFromX))
+            p.hip = CGPoint(x: x, y: standY)
+            if lt < 0.18 {
+                let k = sin(lt / 0.18 * .pi)
+                p.squash = 1 - 0.18 * k
+                p.head = 26 * k
+                p.handFront = CGVector(dx: 14, dy: 20); p.handBack = CGVector(dx: -12, dy: 20)
+            } else {
+                let rub = sin(lt * 16) * 3
+                p.handFront = CGVector(dx: 3 + rub, dy: -30); p.handBack = CGVector(dx: -5 - rub, dy: -29)
+                p.head = 10 + sin(lt * 3) * 4
+                p.footFront = CGVector(dx: 12, dy: 49); p.footBack = CGVector(dx: -11, dy: 49)
+            }
+        case .pokedPaper: // a doodle star pops up where you clicked: runs over and pokes it
+            let spot = animator.pokeTarget
+            let from = min(206, max(34, animator.pokeFromX))
+            let dir: CGFloat = spot.x >= from ? 1 : -1
+            let dest = min(206, max(34, spot.x - 22 * dir))
+            if lt < 0.35 { // "!"
+                p.hip = CGPoint(x: from, y: standY - CGFloat(sin(lt / 0.35 * .pi)) * 6)
+                p.handFront = CGVector(dx: 16, dy: -12); p.handBack = CGVector(dx: -14, dy: -10)
+                p.head = -8
+            } else if lt < 1.35 { // dashes over
+                let k = smooth((lt - 0.35) / 1.0)
+                run(0.5, stride: 12)
+                p.hip = CGPoint(x: from + (dest - from) * CGFloat(k), y: standY + 1 - CGFloat(abs(sin(lt * 2 * .pi / 0.5))) * 3)
+            } else { // crouches, inspects it, pokes it
+                let c = lt - 1.35
+                p.hip = CGPoint(x: dest, y: standY)
+                p.torso = spot.y > standY - 6 ? 26 : 2
+                let touch = c > 0.3 && c < 0.9 ? abs(sin((c - 0.3) * 10)) : 0
+                p.handBack = CGVector(dx: -10, dy: 26)
+                p.head = Double(max(-30, min(30, (spot.y - (standY - 50)) * 0.4)))
+                p.facing = Double(dir)
+                p.handFront = reach(p, CGPoint(x: spot.x - dir * 8 * CGFloat(1 - touch), y: spot.y))
+            }
+            p.facing = Double(dir)
+        case .pokedAngry: // "HEY!": steps up to the glass shaking a fist, then sulks
+            let x = min(200, max(40, animator.pokeFromX))
+            p.hip = CGPoint(x: x, y: standY)
+            p.footFront = CGVector(dx: 12, dy: 49); p.footBack = CGVector(dx: -12, dy: 49)
+            if lt < 0.7 { // fuming, fists clenched
+                p.hip.x += CGFloat(sin(lt * 50)) * 1.2
+                p.handFront = CGVector(dx: 8, dy: 26); p.handBack = CGVector(dx: -8, dy: 26)
+                p.head = 6; p.torso = 6
+            } else if lt < 2.0 {
+                let k = smooth((lt - 0.7) / 0.3) * (lt > 1.7 ? 1 - smooth((lt - 1.7) / 0.3) : 1)
+                p.scale = 1 + 0.5 * k
+                p.hip.y = standY + CGFloat(30 * k)
+                p.handFront = CGVector(dx: 16, dy: -16 + sin(lt * 22) * 6)
+                p.handBack = CGVector(dx: -6, dy: 22)
+                p.torso = -4; p.head = -6
+            } else { // arms crossed, turns away
+                p.facing = -1
+                p.handFront = CGVector(dx: -6, dy: 12); p.handBack = CGVector(dx: 14, dy: 10)
+                p.head = -12
+                p.footFront = CGVector(dx: 6, dy: 49); p.footBack = CGVector(dx: -8, dy: 49)
+            }
+        case .tickled: // giggles and squirms
+            let wig = sin(lt * 24)
+            p.hip = CGPoint(x: min(206, max(34, animator.lastHip.x)), y: standY + 3 - CGFloat(abs(sin(lt * 12))) * 4)
+            p.torso = 10 + wig * 12
+            p.head = -14 + sin(lt * 18) * 8
+            p.handFront = CGVector(dx: 10, dy: 12); p.handBack = CGVector(dx: 4, dy: 14)   // hugging itself
+            p.footFront = CGVector(dx: 6 + wig * 4, dy: 47); p.footBack = CGVector(dx: -6 + wig * 4, dy: 47)
+        case .dragged: // the window is flying around: hangs on, flailing
+            let lean = max(-1, min(1, mouse.dragTilt / 14))
+            p.hip = CGPoint(x: min(206, max(34, animator.lastHip.x)), y: standY - 8 - CGFloat(abs(sin(lt * 9))) * 4)
+            p.rotation = -lean * 24
+            p.handFront = CGVector(dx: 16 + sin(lt * 17) * 10, dy: -26 + cos(lt * 13) * 10)
+            p.handBack = CGVector(dx: -14 + sin(lt * 15 + 1) * 10, dy: -24 + cos(lt * 19) * 10)
+            p.footFront = CGVector(dx: 6 + sin(lt * 20) * 10, dy: 42 + cos(lt * 20) * 5)
+            p.footBack = CGVector(dx: -6 - sin(lt * 20) * 10, dy: 42 - cos(lt * 20) * 5)
+            p.head = -10 + sin(lt * 11) * 8
+        case .dizzy: // set down after a wild ride: wobbles, seeing stars
+            p.hip = CGPoint(x: min(206, max(34, animator.lastHip.x)), y: standY + 2)
+            if lt < 0.25 { p.squash = 1 - 0.25 * sin(lt / 0.25 * .pi) }
+            p.torso = sin(lt * 4.5) * 16
+            p.head = sin(lt * 3.5 + 1) * 18
+            p.handFront = CGVector(dx: 24, dy: 6 + sin(lt * 5) * 8); p.handBack = CGVector(dx: -24, dy: 6 - sin(lt * 5) * 8)
+            p.footFront = CGVector(dx: 14 + sin(lt * 4.5) * 4, dy: 49); p.footBack = CGVector(dx: -14 + sin(lt * 4.5) * 4, dy: 49)
+        case .landed: // set down gently: a little squash
+            p.hip = CGPoint(x: min(206, max(34, animator.lastHip.x)), y: standY)
+            p.squash = 1 - 0.2 * sin(min(1, lt / 0.35) * .pi)
+            p.handFront = CGVector(dx: 18, dy: 14); p.handBack = CGVector(dx: -16, dy: 14)
         case .escapeTop:
             p = escapeTop(lt)
         case .tearOut:
@@ -1500,6 +2117,81 @@ struct StickScene: View {
             if lt < 0.7 { text("boing!", CGPoint(x: head.x + 24, y: head.y - 14), size: 13, color: .orange) }
         case .pokedSpin:
             if lt < 1.3 { text("wheee!", CGPoint(x: head.x + 26, y: head.y - 16), size: 12, color: accent) }
+        case .reachCursor:
+            if let c = cursor {
+                let hand = world(sk.handF, p)
+                if hypot(hand.x - c.x, hand.y - c.y) < 16 { // fingertip touching the pointer
+                    for i in 0..<4 {
+                        let a = t * 5 + Double(i) * .pi / 2
+                        text("✦", CGPoint(x: c.x + cos(a) * 9, y: c.y + sin(a) * 9), size: 7, color: .yellow)
+                    }
+                }
+            }
+            text("high five?", CGPoint(x: head.x + 34 * p.facing, y: head.y - 24 + CGFloat(sin(t * 4)) * 2), size: 11, color: accent)
+        case .highFive:
+            let hand = world(sk.handF, p)
+            if lt > 0.42 && lt < 0.8 {
+                burst(&ctx, hand, (lt - 0.42) / 0.38)
+                text("SLAP!", CGPoint(x: hand.x, y: hand.y - 24), size: 14, color: .orange)
+            }
+            if lt > 0.8 {
+                text("high five!", CGPoint(x: head.x + 34 * p.facing, y: head.y - 22), size: 12, color: accent)
+                for i in 0..<5 {
+                    let a = t * 3 + Double(i) * 1.26
+                    text("✦", CGPoint(x: head.x + cos(a) * 26, y: head.y - 26 + sin(a) * 10), size: 8, color: .yellow)
+                }
+            }
+        case .pokedHead:
+            // a bump grows on top of the head
+            let top = world(CGPoint(x: sk.head.x, y: sk.head.y - headR), p)
+            let grow = min(1, lt / 0.25)
+            ctx.fill(Path(ellipseIn: CGRect(x: top.x - 4 * grow, y: top.y - 6 * grow, width: 8 * grow, height: 7 * grow)),
+                     with: .color(Color(red: 0.95, green: 0.5, blue: 0.55)))
+            if lt < 1.0 { stars(around: CGPoint(x: head.x, y: head.y - 20)) }
+            if lt > 0.1 && lt < 1.3 { text("ouch!", CGPoint(x: head.x + 24, y: head.y - 14), size: 12, color: .red) }
+        case .pokedPaper:
+            drawStar(&ctx, animator.pokeTarget, lt)
+            if lt < 0.4 { text("!", CGPoint(x: head.x, y: head.y - 26), size: 18, color: .orange) }
+            if lt > 1.45 && lt < 2.3 { text("ooh?", CGPoint(x: head.x - 22 * p.facing, y: head.y - 20), size: 11, color: accent) }
+        case .pokedAngry:
+            if lt < 2.0 {
+                steam()
+                text("💢", CGPoint(x: head.x + 12 * p.scale, y: head.y - 14 * p.scale), size: 10, color: .red)
+            }
+            if lt > 0.7 && lt < 2.0 {
+                text("HEY!", CGPoint(x: head.x + 40, y: head.y - 26), size: 18 + CGFloat(sin(t * 20)), color: .red)
+            }
+            if lt >= 2.0 { text("hmph.", CGPoint(x: head.x - 28, y: head.y - 16), size: 12, color: .gray) }
+        case .tickled:
+            let laugh = ["hehe!", "haha!", "hihi!", "stop it!"][Int(lt / 0.7) % 4]
+            text(laugh, CGPoint(x: head.x + 30, y: head.y - 18 + CGFloat(sin(t * 12)) * 2), size: 12, color: accent)
+            for i in 0..<3 {
+                let ph = fract(t * 1.2 + Double(i) / 3)
+                text("ha", CGPoint(x: head.x - 12 + CGFloat(i) * 12, y: head.y - 16 - CGFloat(ph) * 26), size: 8 + CGFloat(ph) * 4,
+                     color: accent.opacity(1 - ph), weight: .bold)
+            }
+        case .dragged:
+            let lean = max(-1, min(1, mouse.dragTilt / 14))
+            text(abs(lean) > 0.4 ? "wheee!" : "whoa!", CGPoint(x: head.x + 26, y: head.y - 24 + CGFloat(sin(t * 9)) * 2), size: 12, color: accent)
+            if abs(lean) > 0.25 { // speed lines on the side it's coming from
+                for i in 0..<4 {
+                    let y = p.hip.y - 54 + CGFloat(i) * 16
+                    let x = p.hip.x - CGFloat(lean) * (30 + CGFloat(i % 2) * 8)
+                    var l = Path(); l.move(to: CGPoint(x: x, y: y)); l.addLine(to: CGPoint(x: x - CGFloat(lean) * 22, y: y))
+                    ctx.stroke(l, with: .color(.gray.opacity(0.5)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                }
+            }
+        case .dizzy:
+            stars(around: CGPoint(x: head.x, y: head.y - 16))
+            if lt > 0.3 { text("@_@", CGPoint(x: head.x + 26, y: head.y - 18), size: 11, color: .gray, weight: .bold) }
+        case .landed:
+            let k = min(1, lt / 0.6)
+            for side in [CGFloat(-1), 1] { // dust puffs
+                let r = 3 + CGFloat(k) * 5
+                let x = p.hip.x + side * (14 + CGFloat(k) * 18)
+                ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: G - 4 - CGFloat(k) * 4 - r, width: r * 2, height: r * 2)),
+                         with: .color(.gray.opacity(0.35 * (1 - k))))
+            }
         case .fight:
             guard lt > 3.6 else { break }
             let ft = lt - 3.6
@@ -1554,6 +2246,40 @@ struct StickScene: View {
             if lt > 11.6 && lt < 13 { text("fixed!", CGPoint(x: 64, y: 96), size: 11, color: .green) }
         default:
             break
+        }
+    }
+
+    /// The doodle star that appears where you clicked the paper: pops in, gets poked, spins away in sparkles.
+    private func drawStar(_ ctx: inout GraphicsContext, _ c: CGPoint, _ lt: Double) {
+        if lt < 0.5 { // ink ripple from the click
+            let k = CGFloat(lt / 0.5)
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 4 - 16 * k, y: c.y - 4 - 16 * k, width: 8 + 32 * k, height: 8 + 32 * k)),
+                       with: .color(accent.opacity(0.6 * Double(1 - k))), lineWidth: 2)
+        }
+        let pop = lt < 0.25 ? smooth(lt / 0.25) * 1.25 : lt < 0.4 ? 1.25 - 0.25 * smooth((lt - 0.25) / 0.15) : 1
+        let gone = lt > 2.25 ? smooth((lt - 2.25) / 0.5) : 0
+        guard gone < 1 else { return }
+        let size = max(0.01, pop * (1 - gone * 0.6))
+        var g = ctx
+        g.translateBy(x: c.x, y: c.y - CGFloat(gone) * 30)
+        g.rotate(by: .degrees(lt > 1.75 ? (lt - 1.75) * 720 : sin(lt * 3) * 8))
+        g.scaleBy(x: size, y: size)
+        var star = Path()
+        for i in 0..<10 {
+            let a = -Double.pi / 2 + Double(i) * .pi / 5
+            let r: Double = i % 2 == 0 ? 9 : 4
+            let pt = CGPoint(x: cos(a) * r, y: sin(a) * r)
+            if i == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
+        }
+        star.closeSubpath()
+        g.fill(star, with: .color(Color(red: 1, green: 0.84, blue: 0.25).opacity(1 - gone)))
+        g.stroke(star, with: .color(ink.opacity(0.8 * (1 - gone))), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+        if gone > 0 {
+            for i in 0..<5 {
+                let a = Double(i) * 1.26 + lt * 3
+                ctx.draw(Text("✦").font(.system(size: 7)).foregroundColor(.yellow.opacity(1 - gone)),
+                         at: CGPoint(x: c.x + CGFloat(cos(a) * 18 * gone), y: c.y - CGFloat(gone) * 30 + CGFloat(sin(a) * 18 * gone)))
+            }
         }
     }
 

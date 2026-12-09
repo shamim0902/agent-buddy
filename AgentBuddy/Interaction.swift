@@ -7,8 +7,26 @@ final class Interaction: ObservableObject {
     @Published private(set) var hoverAgent: AgentID?
     /// Mouse x inside that avatar, 0 (left edge) ... 1 (right edge).
     @Published private(set) var hoverX: CGFloat = 0.5
+    /// Mouse y inside that avatar, 0 (top) ... 1 (bottom); below 0 over its speech bubble.
+    @Published private(set) var hoverY: CGFloat = 0.5
+    /// When the mouse arrived over the current avatar.
+    private(set) var hoverSince = Date()
     /// When each avatar was last clicked ("poked").
     @Published private(set) var pokes: [AgentID: Date] = [:]
+    /// Where on the avatar each click landed (0...1 both ways), and how many quick clicks in a row.
+    private(set) var pokeSpots: [AgentID: CGPoint] = [:]
+    private(set) var pokeStreaks: [AgentID: Int] = [:]
+    /// Scrolling over an avatar tickles it: when the current tickling started and when it last moved.
+    @Published private(set) var tickles: [AgentID: Date] = [:]
+    private(set) var tickleStarts: [AgentID: Date] = [:]
+    /// Dragging the whole window around (every character feels it).
+    @Published private(set) var dragging = false
+    private(set) var dragSince = Date.distantPast
+    private(set) var dragTilt: CGFloat = 0          // recent horizontal drag speed, + = to the right
+    private(set) var lastDragMove = Date.distantPast
+    private var dragShake: CGFloat = 0              // how wild the drag was
+    @Published private(set) var droppedAt: Date?
+    private(set) var droppedHard = false
     /// Frames in window coordinates (top-left origin), reported by the views.
     var frames: [AgentID: CGRect] = [:]          // the characters
     var columnFrames: [AgentID: CGRect] = [:]    // character + speech bubble
@@ -47,21 +65,88 @@ final class Interaction: ObservableObject {
             if hoverAgent != nil { hoverAgent = nil }
             return
         }
-        if hoverAgent != a { hoverAgent = a }
+        if hoverAgent != a { hoverAgent = a; hoverSince = Date() }
         if let f = frames[a] {
             let x = min(1, max(0, (p.x - f.minX) / max(f.width, 1)))
             if abs(x - hoverX) > 0.02 { hoverX = x }
+            let y = min(1.2, max(-2, (p.y - f.minY) / max(f.height, 1)))
+            if abs(y - hoverY) > 0.02 { hoverY = y }
         }
     }
 
     @discardableResult
     func poke(_ p: CGPoint) -> AgentID? {
         guard let a = agent(at: p) else { return nil }
-        pokes[a] = Date()
+        let now = Date()
+        // clicks a little apart (slower than a double-click) still count as "in a row"
+        if let last = pokes[a], now.timeIntervalSince(last) < 1.8 {
+            pokeStreaks[a, default: 1] += 1
+        } else {
+            pokeStreaks[a] = 1
+        }
+        if let f = frames[a] {
+            pokeSpots[a] = CGPoint(x: (p.x - f.minX) / max(f.width, 1), y: (p.y - f.minY) / max(f.height, 1))
+        }
+        pokes[a] = now
         return a
     }
 
+    /// Scroll wheel / trackpad scrolling over a character.
+    @discardableResult
+    func tickle(_ p: CGPoint) -> AgentID? {
+        guard !docked, let a = frames.first(where: { $0.value.contains(p) })?.key else { return nil }
+        let now = Date()
+        if now.timeIntervalSince(tickles[a] ?? .distantPast) > 0.9 { tickleStarts[a] = now }
+        // published a few times a second at most, the scene redraws by itself anyway
+        if now.timeIntervalSince(tickles[a] ?? .distantPast) > 0.2 { tickles[a] = now }
+        return a
+    }
+
+    func dragBegan() {
+        dragging = true
+        dragSince = Date()
+        dragTilt = 0
+        dragShake = 0
+    }
+
+    /// dx: how far the window moved this event, in points (+ = right).
+    func dragMoved(_ dx: CGFloat) {
+        let before = dragTilt
+        dragTilt = dragTilt * 0.7 + dx * 0.3
+        if (before > 2 && dragTilt < -2) || (before < -2 && dragTilt > 2) { dragShake += 1 }  // changed direction
+        dragShake += abs(dx) / 400
+        lastDragMove = Date()
+    }
+
+    func dragEnded() {
+        dragging = false
+        droppedHard = dragShake > 3
+        droppedAt = Date()
+    }
+
     func hoverX(for a: AgentID) -> CGFloat? { hoverAgent == a ? hoverX : nil }
+
+    /// Everything the stick figure needs to know about the mouse.
+    func stickMouse(for a: AgentID) -> StickMouse {
+        var m = StickMouse()
+        if hoverAgent == a {
+            m.hover = CGPoint(x: hoverX, y: hoverY)
+            m.hoverSince = hoverSince
+        }
+        m.pokedAt = pokes[a]
+        m.pokeSpot = pokeSpots[a]
+        m.pokeStreak = pokeStreaks[a] ?? 1
+        m.tickledAt = tickles[a]
+        m.tickleStart = tickleStarts[a]
+        m.dragging = dragging
+        m.dragSince = dragSince
+        // a drag that pauses with the button held fades the lean out
+        let still = Date().timeIntervalSince(lastDragMove)
+        m.dragTilt = Double(dragTilt) * exp(-max(0, still) * 5)
+        m.droppedAt = droppedAt
+        m.droppedHard = droppedHard
+        return m
+    }
 }
 
 struct ColumnFramesKey: PreferenceKey {
