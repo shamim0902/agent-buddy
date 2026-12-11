@@ -41,6 +41,10 @@ struct AgentState: Equatable {
     var helperActivity: Activity?       // a sub-agent's activity, shown as a helper kitten
     var helperDetail = ""
     var helperLastSeen = Date.distantPast
+    var alert: FocusAlert?              // the latest thing worth a look (Focus Mode)
+    var heldAlert: FocusAlert?          // put aside while a tool call waits for your OK
+    var finishedAt: Date?               // finished and waiting for you since
+    var acknowledged = Date.distantPast // you looked at the buddy (moved the mouse off it) at
 }
 
 /// Follows the session logs of Claude Code (~/.claude/projects/**.jsonl) and
@@ -86,7 +90,59 @@ final class SessionWatcher: ObservableObject {
     /// A session is on stage while it's working, and for a few seconds after it finishes (to celebrate).
     func isActive(_ id: AgentID) -> Bool {
         guard let s = agents[id] else { return false }
-        return s.activity.isBusy || s.activity == .done
+        return s.activity.isBusy || s.activity == .done || needsAttention(id)
+    }
+
+    // MARK: - Attention (Focus Mode)
+
+    static let finishedDetail = "Finished — your turn"
+
+    /// Something about this session you haven't looked at yet: a question, a finished task, or an alert.
+    func needsAttention(_ id: AgentID) -> Bool {
+        guard id != .demo, !isPreviewing, let s = agents[id] else { return false }
+        if let a = s.alert, a.at > s.acknowledged { return true }
+        if s.activity == .asking, s.since > s.acknowledged { return true }
+        if let f = s.finishedAt, f > s.acknowledged, Date().timeIntervalSince(f) < 600 { return true }
+        return false
+    }
+
+    /// What the bubble shows as the reason to look, if anything.
+    func visibleAlert(_ id: AgentID) -> FocusAlert? {
+        guard id != .demo, let s = agents[id] else { return nil }
+        if let a = s.alert, a.at > s.acknowledged { return a }
+        if let f = s.finishedAt, f > s.acknowledged, s.activity != .done, Date().timeIntervalSince(f) < 600 {
+            return FocusAlert(kind: .yourTurn, level: .watch, title: "Finished", detail: "your turn", at: f)
+        }
+        return nil
+    }
+
+    /// The latest alert, even after you looked (for the right-click menu).
+    func lastAlert(_ id: AgentID) -> FocusAlert? { agents[id]?.alert }
+
+    /// You looked: these sessions stop asking for attention until something new happens.
+    func acknowledge(_ ids: [AgentID]) {
+        let now = Date()
+        for id in ids where needsAttention(id) { agents[id]?.acknowledged = now }
+    }
+
+    func clearAlert(_ id: AgentID) { agents[id]?.alert = nil; agents[id]?.heldAlert = nil }
+
+    private func raise(_ id: AgentID, _ alert: FocusAlert) {
+        guard var s = agents[id] else { return }
+        // a fresh, unseen critical alert isn't replaced by a lesser one
+        if let old = s.alert, old.at > s.acknowledged, old.level.rank > alert.level.rank { return }
+        if alert.kind == .permission, let old = s.alert, old.kind != .permission { s.heldAlert = old }
+        s.alert = alert
+        agents[id] = s
+        log.notice("\(id.kind.rawValue, privacy: .public) alert=\(alert.kind.rawValue, privacy: .public) level=\(alert.level.rawValue, privacy: .public) \(alert.title, privacy: .public): \(alert.detail, privacy: .public)")
+    }
+
+    private func resolve(_ id: AgentID, toolID: String) {
+        guard var s = agents[id], s.alert?.toolID == toolID else { return }
+        // the waiting is over: back to what it showed before
+        s.alert = s.heldAlert
+        s.heldAlert = nil
+        agents[id] = s
     }
 
     /// What is actually drawn: only the sessions that are working (resting ones are tucked behind
@@ -177,8 +233,12 @@ final class SessionWatcher: ObservableObject {
     private let hotWindow: TimeInterval = 10 * 60
     private var lastScan = Date.distantPast
     private let startedAt = Date()
+    /// Turns file changes, deletes, waiting tool calls and failures into alerts (watcher queue only).
+    private let focus = FocusTracker()
 
     func start() {
+        focus.onAlert = { [weak self] id, alert in DispatchQueue.main.async { self?.raise(id, alert) } }
+        focus.onResolved = { [weak self] id, tool in DispatchQueue.main.async { self?.resolve(id, toolID: tool) } }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now(), repeating: .milliseconds(350))
         t.setEventHandler { [weak self] in self?.tick() }
@@ -199,6 +259,7 @@ final class SessionWatcher: ObservableObject {
             scanDesktopSessions()
         }
         for url in hot { readNew(url) }
+        focus.checkPending()
         DispatchQueue.main.async { self.applyTimeouts() }
     }
 
@@ -339,27 +400,38 @@ final class SessionWatcher: ObservableObject {
             for block in message["content"] as? [[String: Any]] ?? [] {
                 switch block["type"] as? String {
                 case "tool_use":
-                    let (a, d) = ToolMapper.map(tool: block["name"] as? String ?? "tool",
-                                                input: block["input"] as? [String: Any] ?? [:])
+                    let name = block["name"] as? String ?? "tool"
+                    let input = block["input"] as? [String: Any] ?? [:]
+                    let (a, d) = ToolMapper.map(tool: name, input: input)
                     emit(a, d)
+                    noteClaudeTool(id, name: name, input: input, callID: block["id"] as? String, activity: a, detail: d, cwd: cwd)
                 case "thinking":
                     emit(.thinking, "Working out the next step")
                 case "text":
-                    emit(stop == "end_turn" ? .done : .explaining, stop == "end_turn" ? "Finished — your turn" : "Writing to you")
+                    emit(stop == "end_turn" ? .done : .explaining, stop == "end_turn" ? Self.finishedDetail : "Writing to you")
                 default: break
                 }
             }
         } else { // user
             if let text = message["content"] as? String {
                 guard (obj["isMeta"] as? Bool) != true else { return }
+                if !isSubagent { focus.newTask(id) }
                 let snippet = Self.snippet(text)
                 self.emit(id, .listening, snippet.isEmpty ? "Reading your message" : "“\(Self.short(snippet, 38))”",
                           project: cwd, isSubagent: isSubagent, message: snippet)
             } else if let blocks = message["content"] as? [[String: Any]] {
+                let results = blocks.filter { $0["type"] as? String == "tool_result" }
+                if !results.isEmpty {
+                    let limit = focus.stuckLimit(cwd: cwd)
+                    for r in results {
+                        focus.toolFinished(id, id: r["tool_use_id"] as? String, failed: (r["is_error"] as? Bool) == true, threshold: limit)
+                    }
+                }
                 if blocks.contains(where: { $0["type"] as? String == "tool_result" && ($0["is_error"] as? Bool) == true }) {
                     emit(.oops, "That didn't work — trying again")
                 } else if blocks.contains(where: { $0["type"] as? String == "text" }) {
                     guard (obj["isMeta"] as? Bool) != true else { return }
+                    if !isSubagent { focus.newTask(id) }
                     let text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: " ")
                     let snippet = Self.snippet(text)
                     self.emit(id, .listening, snippet.isEmpty ? "Reading your message" : "“\(Self.short(snippet, 38))”",
@@ -382,28 +454,75 @@ final class SessionWatcher: ObservableObject {
 
         switch (obj["type"] as? String, ptype) {
         case ("event_msg", "task_started"):
+            focus.newTask(id)
             emit(.listening, "Got a new task")
         case ("event_msg", "item_completed"):
             guard let item = payload["item"] as? [String: Any], item["type"] as? String == "UserMessage" else { break }
             let text = (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
             let snippet = Self.snippet(text)
             guard !snippet.isEmpty else { break }
+            focus.newTask(id)
             self.emit(id, .listening, "“\(Self.short(snippet, 38))”", project: project, isSubagent: false, message: snippet)
         case ("event_msg", "task_complete"):
-            emit(.done, "Finished — your turn")
+            emit(.done, Self.finishedDetail)
         case ("response_item", "reasoning"):
             emit(.thinking, "Working out the next step")
         case ("response_item", "message") where payload["role"] as? String == "assistant":
             emit(.explaining, "Writing to you")
         case ("response_item", "custom_tool_call"):
-            let (a, d) = ToolMapper.mapCodexCode(payload["input"] as? String ?? "")
+            let input = payload["input"] as? String ?? ""
+            let (a, d) = ToolMapper.mapCodexCode(input)
             emit(a, d)
+            noteCodexTool(id, text: input, isPatch: input.contains("apply_patch") || input.contains("*** Begin Patch")
+                            || payload["name"] as? String == "apply_patch", callID: payload["call_id"] as? String,
+                          activity: a, detail: d, cwd: project)
         case ("response_item", "function_call"):
-            let (a, d) = ToolMapper.mapCodexFunction(payload["name"] as? String ?? "",
-                                                     arguments: payload["arguments"] as? String ?? "")
+            let name = payload["name"] as? String ?? ""
+            let args = payload["arguments"] as? String ?? ""
+            let (a, d) = ToolMapper.mapCodexFunction(name, arguments: args)
             emit(a, d)
+            noteCodexTool(id, text: args, isPatch: name == "apply_patch" || (name == "js" && args.contains("apply_patch")),
+                          callID: payload["call_id"] as? String, activity: a, detail: d, cwd: project)
+        case ("response_item", "function_call_output"), ("response_item", "custom_tool_call_output"):
+            focus.toolFinished(id, id: payload["call_id"] as? String, failed: false)
         default:
             break
+        }
+    }
+
+    // MARK: - Focus hooks (watcher queue)
+
+    /// Edits are instant once allowed, so an edit that hangs is waiting for your OK; commands get longer.
+    private static let editWait: TimeInterval = 6
+    private static let commandWait: TimeInterval = 30
+
+    private func noteClaudeTool(_ id: AgentID, name rawName: String, input: [String: Any], callID: String?,
+                                activity: Activity, detail: String, cwd: String?) {
+        let name = (rawName.components(separatedBy: "__").last ?? rawName).lowercased()
+        switch name {
+        case "edit", "multiedit", "write", "notebookedit":
+            let files = ["file_path", "notebook_path"].compactMap { input[$0] as? String }
+            focus.changed(id, cwd: cwd, files: files)
+            focus.toolStarted(id, id: callID, wait: Self.editWait, label: "Edit \(detail)")
+        case "bash":
+            let command = input["command"] as? String ?? ""
+            focus.commandRan(id, cwd: cwd, command: command)
+            // builds and tests are expected to take a while
+            focus.toolStarted(id, id: callID, wait: activity == .building ? nil : Self.commandWait, label: detail)
+        default:
+            break
+        }
+    }
+
+    private func noteCodexTool(_ id: AgentID, text: String, isPatch: Bool, callID: String?,
+                               activity: Activity, detail: String, cwd: String?) {
+        if isPatch {
+            let (changed, deleted) = FocusTracker.patchFiles(text)
+            focus.changed(id, cwd: cwd, files: changed, deleted: deleted)
+            focus.toolStarted(id, id: callID, wait: Self.editWait, label: "Edit \(detail)")
+        } else if activity == .running || activity == .building || activity == .reading {
+            focus.commandRan(id, cwd: cwd, command: text)
+            focus.toolStarted(id, id: callID, wait: activity == .building ? nil : Self.commandWait, label: detail)
         }
     }
 
@@ -441,6 +560,14 @@ final class SessionWatcher: ObservableObject {
                     log.notice("\(agent.kind.rawValue, privacy: .public) activity=\(activity.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
                 }
                 if activity != s.activity { s.since = now }
+                if activity == .done && detail == Self.finishedDetail { s.finishedAt = now }
+                if activity == .listening {
+                    // you sent a new message: you've seen everything up to now
+                    s.finishedAt = nil
+                    s.alert = nil
+                    s.heldAlert = nil
+                    s.acknowledged = now
+                }
                 if let message, !message.isEmpty { s.message = message }
                 s.activity = activity
                 s.detail = detail

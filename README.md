@@ -87,6 +87,37 @@ excitedly, then salutes: "On it!" While waiting for the agent's first step it st
 - **Right-click** for a menu: open Claude or ChatGPT / Codex; open the agent's project folder in Finder, VS Code, Cursor,
   Terminal, iTerm or Warp (only apps you have installed), copy its path; plus shows, poses, avatar, colour, sounds, hide and quit.
 
+## Focus Mode: only show when needed
+Menu ▸ **Focus Mode: Only Show When Needed** keeps the buddy tucked into its edge tab while agents work, and brings it
+out (even if you tucked it away yourself) only when something needs you:
+- the agent **asks you a question**, or **finished** and it's your turn;
+- a tool call seems to be **waiting for your OK** (an edit that hangs for 6 s, a command for 30 s; builds and tests are expected to take a while);
+- it **edits a module you watch** (see below), **deletes files**, touches a **secret file** (`.env`, `*.pem`, `*.key`…),
+  changes **more than 10 files** in one task, or **fails 3 times in a row**.
+
+The bubble says why (in red for critical, amber for watch, green for "your turn"). Move the mouse off the buddy and it
+counts as seen, and the buddy tucks itself away again. Right-click for **Open charge.ts in VS Code**, **Don't Alert for
+Payments Again** or **Got It**. Sending the agent a new message clears everything.
+
+**Watch rules** are kept on this Mac, one JSON file per project, in
+`~/Library/Application Support/AgentBuddy/Watch Rules/` (never inside your repo). The first time a project is seen,
+a starter file is made from its folder names (e.g. `payments`, `auth`, `migrations` → critical; `config`, `database`,
+`infra` → watch; `docs` → quiet). Edit it from right-click ▸ **Edit Watch Rules…** or menu ▸ **Watch Rules**; changes apply when you save:
+
+```json
+{
+  "modules": [
+    { "name": "Payments", "paths": ["src/payments/**"], "level": "critical" },
+    { "name": "Database", "paths": ["migrations/**", "**/schema.*"], "level": "watch" },
+    { "name": "Docs", "paths": ["docs/**", "*.md"], "level": "quiet" }
+  ],
+  "alertOnDeletes": true, "alertOnSecretFiles": true, "alertOnLockfiles": false,
+  "alertWhenMoreFilesChangedThan": 10, "alertWhenStuckAfterFailures": 3
+}
+```
+`critical` pops out with a sound, `watch` pops out quietly, `quiet` never; the first module that matches a file wins.
+Only file paths are looked at, never file contents.
+
 ## AI Director (stick figure)
 An AI decides, in real time, what the stick figure does next:
 - **Live director:** when the agent moves to a new step it picks a fitting animation, a mood (shown in the eyes) and a

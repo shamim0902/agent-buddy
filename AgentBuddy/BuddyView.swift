@@ -214,7 +214,7 @@ struct BuddyView: View {
         let offset = 0.0 // each column already gets its own time offset, so they don't move in sync
         return VStack(alignment: .leading, spacing: 4) {
             SpeechBubble(activity: s.activity, detail: s.detail, project: watcher.title(for: agent) ?? s.project,
-                         agentName: name, agent: agent,
+                         agentName: name, agent: agent, alert: watcher.visibleAlert(agent),
                          showClose: interaction.hoverAgent == agent && agent != .demo && agent != .placeholder,
                          chip: chip, textScale: min(1, max(0.72, w / 240)))
                 .frame(width: w)
@@ -286,6 +286,8 @@ struct SpeechBubble: View {
     var agentName: String? = nil
     /// Live window only: which character this bubble belongs to (for the × and the chip).
     var agent: AgentID? = nil
+    /// Why the buddy wants you to look (Focus Mode alerts).
+    var alert: FocusAlert? = nil
     var showClose = false
     /// "🗂 +2" when sessions are tucked away, or "collapse" when they can be folded again.
     var chip: String? = nil
@@ -305,6 +307,15 @@ struct SpeechBubble: View {
                 .font(.system(size: 11 * k, weight: .medium, design: .rounded))
                 .lineLimit(k < 0.9 ? 1 : 2)
                 .foregroundStyle(.white.opacity(0.85))
+            if let alert {
+                HStack(spacing: 4 * k) {
+                    Image(systemName: alert.symbol)
+                    Text(alert.title + ":").fontWeight(.heavy).lineLimit(1).fixedSize()
+                    Text(alert.detail).lineLimit(1).truncationMode(.head)   // keep the file name, drop the folders
+                }
+                .font(.system(size: 10 * k, weight: .medium, design: .rounded))
+                .foregroundStyle(alertColor(alert))
+            }
             if !project.isEmpty || agentName != nil {
                 HStack(spacing: 4) {
                     if !project.isEmpty {
@@ -345,7 +356,7 @@ struct SpeechBubble: View {
             RoundedRectangle(cornerRadius: 14 * k, style: .continuous)
                 .fill(Color.black.opacity(0.78))
                 .overlay(RoundedRectangle(cornerRadius: 14 * k, style: .continuous)
-                    .stroke(activity.color.opacity(0.7), lineWidth: 1.2))
+                    .stroke(alert.map(alertColor) ?? activity.color.opacity(0.7), lineWidth: alert == nil ? 1.2 : 2))
         )
         .overlay(alignment: .bottom) {
             Triangle().fill(Color.black.opacity(0.78))
@@ -366,6 +377,16 @@ struct SpeechBubble: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension SpeechBubble {
+    func alertColor(_ a: FocusAlert) -> Color {
+        switch (a.kind, a.level) {
+        case (.yourTurn, _): Color(red: 0.35, green: 0.9, blue: 0.5)
+        case (_, .critical): Color(red: 1, green: 0.42, blue: 0.38)
+        default: Color(red: 1, green: 0.78, blue: 0.3)
+        }
     }
 }
 

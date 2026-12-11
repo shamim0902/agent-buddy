@@ -189,7 +189,7 @@ enum ToolMapper {
 
     /// Codex runs tools by writing a little code, e.g. `tools.exec_command({cmd:"rg foo"})`.
     static func mapCodexCode(_ input: String) -> (Activity, String) {
-        if input.contains("apply_patch") {
+        if input.contains("apply_patch") || input.contains("*** Begin Patch") {
             let file = firstMatch("\\*\\*\\* (?:Update|Add) File: ([^\\n\\\\]+)", in: input)
             return (.coding, file.map { URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespaces)).lastPathComponent } ?? "Editing files")
         }

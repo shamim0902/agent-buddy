@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Combine
+import os
 
 @main
 struct AgentBuddyApp: App {
@@ -31,6 +32,7 @@ struct MenuContent: View {
     @AppStorage("soundMode") private var soundMode = SoundEngine.Mode.keyMoments.rawValue
     @AppStorage("soundLevel") private var soundLevel = SoundEngine.Level.normal.rawValue
     @AppStorage("autoDock") private var autoDock = true
+    @AppStorage("focusMode") private var focusMode = false
     @AppStorage("aiDirector") private var aiDirector = true
     @AppStorage("aiBackend") private var aiBackend = AIBackend.auto.rawValue
 
@@ -62,6 +64,16 @@ struct MenuContent: View {
             .keyboardShortcut("b")
         Button("Move Buddy to Corner") { delegate.resetPosition() }
         Toggle("Tuck Away When Asleep", isOn: $autoDock)
+        Toggle("Focus Mode: Only Show When Needed", isOn: $focusMode)
+        Menu("Watch Rules") {
+            let cwd = watcher.agents[watcher.lead]?.cwd ?? ""
+            if !cwd.isEmpty, ProjectMaps.shared.isProject(ProjectMaps.shared.root(for: cwd)) {
+                let root = ProjectMaps.shared.root(for: cwd)
+                Button("Edit Rules for \(URL(fileURLWithPath: root).lastPathComponent)…") { ProjectMaps.shared.open(root: root) }
+                if ProjectMaps.shared.isBroken(root) { Text("⚠︎ Can't read that file: check the JSON") }
+            }
+            Button("Show Rules Folder") { ProjectMaps.shared.revealFolder() }
+        }
         Toggle("Launch at Login", isOn: Binding(get: { LaunchAtLogin.isOn }, set: { LaunchAtLogin.set($0) }))
         Divider()
         Picker("Avatar", selection: $avatar) {
@@ -109,6 +121,8 @@ struct MenuContent: View {
     }
 }
 
+private let focusLog = Logger(subsystem: "com.hshamim.agentbuddy", category: "focus")
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let watcher = SessionWatcher()
     let interaction = Interaction()
@@ -127,6 +141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var calmFor = 0            // seconds the buddy has been asleep and not under the mouse
     private var dockTimer: Timer?
     private var autoDock: Bool { UserDefaults.standard.object(forKey: "autoDock") as? Bool ?? true }
+    /// Focus Mode: stay tucked away until something needs you (a question, a finished task, an alert).
+    private var focusMode: Bool { UserDefaults.standard.bool(forKey: "focusMode") }
+    private var lastAttention = Set<String>()
 
     private var soundMode: SoundEngine.Mode {
         SoundEngine.Mode(rawValue: UserDefaults.standard.string(forKey: "soundMode") ?? "") ?? .keyMoments
@@ -387,7 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .scan(([AgentID: Activity](), [AgentID: Activity]())) { ($0.1, $1) }
             .dropFirst()
             .sink { [weak self] old, new in
-                guard let self, self.interaction.docked else { return }
+                guard let self, self.interaction.docked, !self.focusMode else { return }
                 let newTask = new.contains { id, a in a == .listening && old[id] != .listening }
                 let working = new.contains { id, a in a.isBusy && old[id] != a }
                 if newTask { self.dockedByUser = false }
@@ -399,16 +416,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.undock()
         }
         .store(in: &bag)
+        // a sound for each new alert (questions and finished tasks already have their own)
+        watcher.$agents
+            .map { $0.compactMapValues(\.alert) }
+            .removeDuplicates()
+            .scan(([AgentID: FocusAlert](), [AgentID: FocusAlert]())) { ($0.1, $1) }
+            .dropFirst()
+            .sink { [weak self] old, new in
+                guard let self, self.soundMode != .off,
+                      let fresh = new.values.filter({ a in !old.values.contains(a) }).max(by: { $0.level.rank < $1.level.rank })
+                else { return }
+                self.sounds.play(fresh.level == .critical ? .boop : .pop)
+                self.checkAttention()
+            }
+            .store(in: &bag)
+    }
+
+    /// Sessions that need you, with what for (a new entry means something new happened).
+    private func attentionKeys() -> Set<String> {
+        Set(watcher.visibleAgents.filter(watcher.needsAttention).map { id in
+            let s = watcher.agents[id] ?? AgentState()
+            let asking = s.activity == .asking ? s.since.timeIntervalSince1970 : 0
+            return "\(id.id)|\(s.alert?.at.timeIntervalSince1970 ?? 0)|\(s.finishedAt?.timeIntervalSince1970 ?? 0)|\(asking)"
+        })
+    }
+
+    /// Focus Mode: something new needs you, so come out (even if you tucked it away yourself).
+    private func checkAttention() {
+        let now = attentionKeys()
+        defer { lastAttention = now }
+        guard focusMode, interaction.docked, panel?.isVisible == true, !now.isSubset(of: lastAttention) else { return }
+        focusLog.notice("focus: coming out (\(now.count) session(s) need you)")
+        dockedByUser = false
+        undock()
     }
 
     /// Every second: tuck away once everyone has been asleep (or you tucked it away) and the mouse is elsewhere.
     private func updateDock() {
+        checkAttention()
         guard let panel, panel.isVisible, !interaction.docked else { return }
         let asleep = !watcher.isPreviewing && watcher.displayedAgents.agents.allSatisfy {
             (watcher.agents[$0]?.activity ?? .sleeping) == .sleeping
         }
         let hovering = interaction.hoverAgent != nil || interaction.hoveringChip
-        let wants = (dockedByUser || (autoDock && asleep)) && !hovering
+        // Focus Mode tucks away whenever nothing needs you; otherwise only once everyone is asleep
+        let calm = focusMode ? lastAttention.isEmpty && !watcher.isPreviewing : autoDock && asleep
+        let wants = (dockedByUser || calm) && !hovering
         calmFor = wants ? calmFor + 1 : min(calmFor, 0)
         if calmFor >= 5 { dock() }
     }
@@ -417,6 +470,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let before = interaction.hoverAgent
         interaction.hover(p)
         if let a = interaction.hoverAgent, a != before { brain.noticeMouse(a, "hovered the mouse over it", react: false) }
+        // the mouse left the buddy: you've seen what it wanted to show you
+        if before != nil, interaction.hoverAgent == nil { watcher.acknowledge(watcher.displayedAgents.agents) }
         guard interaction.docked, interaction.hoveringTab else { return }
         // open when the mouse rests on the tab for a moment (not when it just passes by)
         let t = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
@@ -430,6 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if byUser { dockedByUser = true }
         guard let panel, !interaction.docked, let screen = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
         savedOrigin = panel.frame.origin
+        focusLog.notice("tucked away")
         let trailing = panel.frame.midX >= screen.midX
         interaction.dockEdge = trailing ? .trailing : .leading
         interaction.docked = true
@@ -735,6 +791,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     symbol: "arrow.up.forward.app") { [weak self] in self?.openSession(agent) })
             menu.addItem(ActionItem("Close This Character", symbol: "xmark.circle") { [weak self] in self?.watcher.dismiss(agent) })
         }
+        if let alert = watcher.lastAlert(agent) {
+            menu.addItem(.separator())
+            menu.addHeader(alert.module != nil ? "\(alert.title) (\(alert.level.rawValue)): \(alert.detail)" : "\(alert.title): \(alert.detail)")
+            if let file = alert.file, FileManager.default.fileExists(atPath: file) {
+                let url = URL(fileURLWithPath: file)
+                if let editor = AppLauncher.editors.first(where: AppLauncher.isInstalled) {
+                    menu.addItem(ActionItem("Open \(url.lastPathComponent) in \(editor.title)", symbol: editor.symbol) {
+                        AppLauncher.open(url, with: editor)
+                    })
+                } else {
+                    menu.addItem(ActionItem("Open \(url.lastPathComponent)", symbol: "doc.text") { NSWorkspace.shared.open(url) })
+                }
+            }
+            if let module = alert.module, let root = alert.project, alert.level != .quiet {
+                menu.addItem(ActionItem("Don't Alert for \(module) Again", symbol: "bell.slash") { [weak self] in
+                    ProjectMaps.shared.setLevel(.quiet, module: module, root: root)
+                    self?.watcher.clearAlert(agent)
+                })
+            }
+            menu.addItem(ActionItem("Got It", symbol: "checkmark") { [weak self] in self?.watcher.clearAlert(agent) })
+        }
         let sessions = watcher.recentSessions
         if sessions.count > 1 {
             menu.addSubmenu("Sessions", symbol: "rectangle.stack") { sub in
@@ -777,6 +854,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(folder.path, forType: .string)
             })
+            let root = ProjectMaps.shared.root(for: state.cwd)
+            if ProjectMaps.shared.isProject(root) {
+                menu.addItem(ActionItem("Edit Watch Rules…", symbol: "bell.badge") { ProjectMaps.shared.open(root: root) })
+            }
         }
 
         // the buddy itself
@@ -853,6 +934,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(ActionItem("Tuck Away When Asleep", checked: autoDock) { [weak self] in
             guard let self else { return }
             UserDefaults.standard.set(!self.autoDock, forKey: "autoDock")
+        })
+        menu.addItem(ActionItem("Focus Mode: Only Show When Needed", symbol: "scope", checked: focusMode) { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.set(!self.focusMode, forKey: "focusMode")
         })
         menu.addItem(ActionItem("Hide Buddy", symbol: "eye.slash") { [weak self] in self?.toggleBuddy() })
         menu.addItem(ActionItem("Quit Agent Buddy", symbol: "power") { NSApp.terminate(nil) })
